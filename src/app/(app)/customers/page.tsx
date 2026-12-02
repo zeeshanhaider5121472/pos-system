@@ -20,7 +20,7 @@ import { getLicense } from "@/lib/license";
 import { useShopUnlocked } from "@/lib/shop-auth";
 import { useReadOnly } from "@/lib/use-lic";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Printer, UserPlus } from "lucide-react";
+import { ArrowUpDown, Printer, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -28,6 +28,9 @@ export default function Customers() {
   const { t } = useT();
   const [form, setForm] = useState<any>(null);
   const [hist, setHist] = useState<Customer | null>(null);
+  const [sortBy, setSortBy] = useState<"spent" | "bills" | "balance">(
+    "balance",
+  );
   // the customer whose credit is about to be cleared (admin auth pending)
   const [clearAsk, setClearAsk] = useState<Customer | null>(null);
   const adminUnlocked = useShopUnlocked();
@@ -71,20 +74,31 @@ export default function Customers() {
     return m;
   }, [list]);
 
-  const histSales = useLiveQuery(
-    async () => {
-      if (!hist) return [];
-      const all = await db.sales.toArray();
-      return all
-        .filter(
-          (s) =>
-            s.customerId === hist.id ||
-            (s.customerPhone && s.customerPhone === hist.phone),
-        )
-        .sort((a, b) => b.ts - a.ts) as Sale[];
-    },
-    [hist],
-  );
+  const sortedList = [...(list ?? [])].sort((a, b) => {
+    const sa = stats?.get(a.id!) ?? { bills: 0, spent: 0 };
+    const sb = stats?.get(b.id!) ?? { bills: 0, spent: 0 };
+    if (sortBy === "balance")
+      return (
+        (b.balance ?? 0) - (a.balance ?? 0) || a.name.localeCompare(b.name)
+      );
+    if (sortBy === "spent")
+      return sb.spent - sa.spent || a.name.localeCompare(b.name);
+    if (sortBy === "bills")
+      return sb.bills - sa.bills || a.name.localeCompare(b.name);
+    return 0;
+  });
+
+  const histSales = useLiveQuery(async () => {
+    if (!hist) return [];
+    const all = await db.sales.toArray();
+    return all
+      .filter(
+        (s) =>
+          s.customerId === hist.id ||
+          (s.customerPhone && s.customerPhone === hist.phone),
+      )
+      .sort((a, b) => b.ts - a.ts) as Sale[];
+  }, [hist]);
 
   async function save() {
     const f = form;
@@ -122,13 +136,35 @@ export default function Customers() {
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
-        <Button onClick={guarded(() => setForm({ phone: "", name: "", address: "" }))}>
+      <div className="flex justify-end gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            setSortBy((prev) =>
+              prev === "balance"
+                ? "spent"
+                : prev === "spent"
+                  ? "bills"
+                  : "balance",
+            )
+          }
+        >
+          <ArrowUpDown className="mr-1.5 size-4" />
+          {sortBy === "balance"
+            ? t("credit") || "Credit"
+            : sortBy === "spent"
+              ? t("totalSpent")
+              : t("salesLabel")}
+        </Button>
+        <Button
+          onClick={guarded(() => setForm({ phone: "", name: "", address: "" }))}
+        >
           <UserPlus className="mr-1.5 size-4" />
           {t("add")}
         </Button>
       </div>
-      {(list ?? []).map((c) => {
+      {sortedList.map((c) => {
         const st = stats?.get(c.id!);
         return (
           <Card key={c.id}>
@@ -137,8 +173,8 @@ export default function Customers() {
                 <p className="font-medium">{c.name}</p>
                 <p className="num text-xs text-muted-foreground">{c.phone}</p>
                 <p className="num mt-0.5 text-xs text-muted-foreground">
-                  {st?.bills ?? 0} {t("salesLabel")} ·{" "}
-                  {t("totalSpent")} {money(st?.spent ?? 0, cur)}
+                  {st?.bills ?? 0} {t("salesLabel")} · {t("totalSpent")}{" "}
+                  {money(st?.spent ?? 0, cur)}
                 </p>
               </div>
               <span
@@ -245,12 +281,8 @@ export default function Customers() {
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
-                  <span className="num font-medium">
-                    {money(s.total, cur)}
-                  </span>
-                  {s.status === "paid" && (
-                    <ReturnSaleButton saleId={s.id!} />
-                  )}
+                  <span className="num font-medium">{money(s.total, cur)}</span>
+                  {s.status === "paid" && <ReturnSaleButton saleId={s.id!} />}
                   <Button
                     size="icon"
                     variant="ghost"

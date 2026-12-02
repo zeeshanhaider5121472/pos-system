@@ -266,75 +266,176 @@ export default function Reports() {
     );
     toast.success(t("export"));
   }
+
   function exportCurrent() {
     if (!range) return;
-    if (rt === "product")
+    const totalRevenue = Math.round(data?.revenue ?? 0);
+    const totalProfit = Math.round(data?.profit ?? 0);
+
+    if (rt === "product") {
+      const sumQty = filteredProducts.reduce((a, r) => a + r.qty, 0);
+      const sumRev = Math.round(
+        filteredProducts.reduce((a, r) => a + r.revenue, 0),
+      );
+      const sumProf = Math.round(
+        filteredProducts.reduce((a, r) => a + r.profit, 0),
+      );
+      const numbered = filteredProducts.map((r, idx) => [
+        idx + 1,
+        r.sku,
+        r.name,
+        r.qty,
+        Math.round(r.revenue),
+        Math.round(r.profit),
+      ]);
       csv(
         "sales-by-product",
-        ["SKU", "Name", "Qty", "Revenue", "Profit"],
-        filteredProducts.map((r) => [
-          r.sku,
-          r.name,
-          r.qty,
-          Math.round(r.revenue),
-          Math.round(r.profit),
-        ]),
+        ["#", "SKU", "Name", "Qty", "Revenue", "Profit"],
+        [
+          ...numbered,
+          ["", "", t("grandTotal") || "Grand Total", sumQty, sumRev, sumProf],
+          ["", "", t("totalRevenue") || "Total Revenue", "", totalRevenue, ""],
+          ["", "", t("totalProfit") || "Total Profit", "", "", totalProfit],
+        ],
       );
-    else if (rt === "sales")
+    } else if (rt === "sales") {
+      const sumItems = filteredSales.reduce(
+        (a, s) => a + s.items.reduce((x, i) => x + i.qty, 0),
+        0,
+      );
+      const sumTotal = Math.round(
+        filteredSales.reduce((a, s) => a + s.total, 0),
+      );
+      const numbered = filteredSales.map((s, idx) => [
+        idx + 1,
+        s.receiptNo ?? `#${s.id}`,
+        new Date(s.ts).toLocaleString("en-GB"),
+        s.customerName ?? t("walkIn"),
+        s.customerPhone ?? "",
+        s.items.reduce((a, i) => a + i.qty, 0),
+        s.payments.map((p) => p.method).join("+") || "held",
+        s.total,
+      ]);
       csv(
         "all-sales",
-        ["Receipt", "Date", "Customer", "Phone", "Items", "Payment", "Total"],
-        filteredSales.map((s) => [
-          s.receiptNo ?? `#${s.id}`,
-          new Date(s.ts).toLocaleString("en-GB"),
-          s.customerName ?? t("walkIn"),
-          s.customerPhone ?? "",
-          s.items.reduce((a, i) => a + i.qty, 0),
-          s.payments.map((p) => p.method).join("+") || "held",
-          s.total,
-        ]),
+        [
+          "#",
+          "Receipt",
+          "Date",
+          "Customer",
+          "Phone",
+          "Items",
+          "Payment",
+          "Total",
+        ],
+        [
+          ...numbered,
+          [
+            "",
+            "",
+            "",
+            t("grandTotal") || "Grand Total",
+            "",
+            sumItems,
+            "",
+            sumTotal,
+          ],
+          ["", "", "", t("revenue") || "Revenue", "", "", "", totalRevenue],
+          ["", "", "", t("profit") || "Profit", "", "", "", totalProfit],
+        ],
       );
-    else
+    } else {
+      const sumBills = filteredCustomers.reduce((a, c) => a + c.bills, 0);
+      const sumItems = filteredCustomers.reduce((a, c) => a + c.items, 0);
+      const sumSpent = Math.round(
+        filteredCustomers.reduce((a, c) => a + c.spent, 0),
+      );
+      const numbered = filteredCustomers.map((c, idx) => [
+        idx + 1,
+        c.name,
+        c.phone,
+        c.bills,
+        c.items,
+        Math.round(c.spent),
+      ]);
       csv(
         "sales-by-customer",
-        ["Name", "Phone", "Bills", "Items", "TotalSpent"],
-        filteredCustomers.map((c) => [
-          c.name,
-          c.phone,
-          c.bills,
-          c.items,
-          Math.round(c.spent),
-        ]),
+        ["#", "Name", "Phone", "Bills", "Items", "TotalSpent"],
+        [
+          ...numbered,
+          [
+            "",
+            t("grandTotal") || "Grand Total",
+            "",
+            sumBills,
+            sumItems,
+            sumSpent,
+          ],
+          ["", t("revenue") || "Revenue", "", "", "", totalRevenue],
+          ["", t("profit") || "Profit", "", "", "", totalProfit],
+        ],
       );
+    }
   }
 
   // same table as exportCurrent(), but as a downloaded A4 PDF
   async function exportCurrentPdf() {
     if (!range) return;
     const shop = String(branding.shopName ?? "").trim();
-    const sub = `${shop ? shop + " · " : ""}${range.from} → ${range.to}`;
+    const revStr = money(data?.revenue ?? 0, cur);
+    const profStr = money(data?.profit ?? 0, cur);
+    const sub = `${shop ? shop + " · " : ""}${range.from} → ${range.to} · ${t("revenue")}: ${revStr} · ${t("profit")}: ${profStr}`;
     const common = { subtitle: sub, rtl };
+
     try {
-      if (rt === "product")
+      if (rt === "product") {
+        const sumQty = filteredProducts.reduce((a, r) => a + r.qty, 0);
+        const sumRev = filteredProducts.reduce((a, r) => a + r.revenue, 0);
+        const sumProf = filteredProducts.reduce((a, r) => a + r.profit, 0);
         await exportTablePdf({
           ...common,
           title: t("salesByProduct"),
           filename: `sales-by-product-${range.from}-${range.to}.pdf`,
-          columns: [t("sku"), t("name"), t("qty"), t("revenue"), t("profit")],
-          rows: filteredProducts.map((r) => [
-            r.sku,
-            r.name,
-            r.qty,
-            money(r.revenue, cur),
-            money(r.profit, cur),
-          ]),
+          columns: [
+            "#",
+            t("sku"),
+            t("name"),
+            t("qty"),
+            t("revenue"),
+            t("profit"),
+          ],
+          rows: [
+            ...filteredProducts.map((r, idx) => [
+              idx + 1,
+              r.sku,
+              r.name,
+              r.qty,
+              money(r.revenue, cur),
+              money(r.profit, cur),
+            ]),
+            [
+              "",
+              "",
+              t("grandTotal") || "Grand Total",
+              sumQty,
+              money(sumRev, cur),
+              money(sumProf, cur),
+            ],
+            ["", "", `${t("revenue")} / ${t("profit")}`, "", revStr, profStr],
+          ],
         });
-      else if (rt === "sales")
+      } else if (rt === "sales") {
+        const sumItems = filteredSales.reduce(
+          (a, s) => a + s.items.reduce((x, i) => x + i.qty, 0),
+          0,
+        );
+        const sumTotal = filteredSales.reduce((a, s) => a + s.total, 0);
         await exportTablePdf({
           ...common,
           title: t("allSales"),
           filename: `all-sales-${range.from}-${range.to}.pdf`,
           columns: [
+            "#",
             t("receiptNo"),
             t("date"),
             t("customer"),
@@ -343,36 +444,69 @@ export default function Reports() {
             t("method"),
             t("total"),
           ],
-          rows: filteredSales.map((s) => [
-            s.receiptNo ?? `#${s.id}`,
-            new Date(s.ts).toLocaleString("en-GB"),
-            s.customerName ?? t("walkIn"),
-            s.customerPhone ?? "",
-            s.items.reduce((a, i) => a + i.qty, 0),
-            s.payments.map((p) => t(p.method)).join("+") || "held",
-            money(s.total, cur),
-          ]),
+          rows: [
+            ...filteredSales.map((s, idx) => [
+              idx + 1,
+              s.receiptNo ?? `#${s.id}`,
+              new Date(s.ts).toLocaleString("en-GB"),
+              s.customerName ?? t("walkIn"),
+              s.customerPhone ?? "",
+              s.items.reduce((a, i) => a + i.qty, 0),
+              s.payments.map((p) => t(p.method)).join("+") || "held",
+              money(s.total, cur),
+            ]),
+            [
+              "",
+              "",
+              "",
+              t("grandTotal") || "Grand Total",
+              "",
+              sumItems,
+              "",
+              money(sumTotal, cur),
+            ],
+            ["", "", "", t("revenue"), "", "", "", revStr],
+            ["", "", "", t("profit"), "", "", "", profStr],
+          ],
         });
-      else
+      } else {
+        const sumBills = filteredCustomers.reduce((a, c) => a + c.bills, 0);
+        const sumItems = filteredCustomers.reduce((a, c) => a + c.items, 0);
+        const sumSpent = filteredCustomers.reduce((a, c) => a + c.spent, 0);
         await exportTablePdf({
           ...common,
           title: t("salesByCustomer"),
           filename: `sales-by-customer-${range.from}-${range.to}.pdf`,
           columns: [
+            "#",
             t("name"),
             t("phone"),
             t("bills"),
             t("items"),
             t("totalSpent"),
           ],
-          rows: filteredCustomers.map((c) => [
-            c.name,
-            c.phone,
-            c.bills,
-            c.items,
-            money(c.spent, cur),
-          ]),
+          rows: [
+            ...filteredCustomers.map((c, idx) => [
+              idx + 1,
+              c.name,
+              c.phone,
+              c.bills,
+              c.items,
+              money(c.spent, cur),
+            ]),
+            [
+              "",
+              t("grandTotal") || "Grand Total",
+              "",
+              sumBills,
+              sumItems,
+              money(sumSpent, cur),
+            ],
+            ["", t("revenue"), "", "", "", revStr],
+            ["", t("profit"), "", "", "", profStr],
+          ],
         });
+      }
       toast.success(t("exported"));
     } catch (e) {
       console.error(e);
@@ -439,7 +573,7 @@ export default function Reports() {
           </div>
           <Button variant="secondary" onClick={exportCurrent}>
             <Download className="mr-1.5 size-4" />
-            {t("export")}
+            {t("exportCsv")}
           </Button>
           <Button variant="secondary" onClick={exportCurrentPdf}>
             <FileDown className="mr-1.5 size-4" />
