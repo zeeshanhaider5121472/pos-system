@@ -21,7 +21,14 @@ const ERR: Record<string, string> = {
   REVOKED: "revoked",
   TOO_MANY: "tooMany",
   UNKNOWN_SHOP: "unknownShop",
-  REGISTRY_UNREACHABLE: "registryDown",
+  REGISTRY_UNREACHABLE: "registryDown", // old servers
+  REGISTRY_READ_FAILED: "registryReadFailed",
+  REGISTRY_WRITE_FAILED: "registryWriteFailed",
+  SIGN_KEY_ERROR: "signKeyError",
+  CONTROL_UNREACHABLE: "controlUnreachable",
+  CONTROL_BAD_RESPONSE: "controlBadResponse",
+  CONTROL_CRASH: "controlCrash",
+  NOT_CONTROL_SERVER: "notControlServer",
   NEED_VENDOR_SERVER: "needVendorServer",
 };
 
@@ -59,7 +66,11 @@ export default function Activation() {
       );
       const j = await r.json();
       if (!r.ok) {
-        setMsg(t(ERR[j.error] ?? "needInternet"));
+        // show the specific message + the server's technical detail (the
+        // app owner needs it to fix the server / config side)
+        setMsg(
+          t(ERR[j.error] ?? "needInternet") + (j.detail ? `\n${j.detail}` : ""),
+        );
         return;
       }
       if (!clockIsSane(j.serverTime)) {
@@ -153,7 +164,9 @@ export default function Activation() {
           </Button>
         </div>
         {msg && (
-          <p className="text-center text-sm font-medium text-blue-600">{msg}</p>
+          <p className="whitespace-pre-line text-center text-sm font-medium text-blue-600">
+            {msg}
+          </p>
         )}
         {snap && ["active", "warning", "grace", "locked"].includes(state) && (
           <Link

@@ -33,8 +33,11 @@ let quitting = false;
 let restarts = 0;
 let serverEnv = null;
 let serverPort = 0;
+let configBootInfo = null; // { cfg, from } — logged on every boot
 
 app.setAppUserModelId("com.clothingpos.app");
+
+/* -- shop configuration (pos-config.json) -------------------------------- */
 
 const DEFAULT_CONFIG = {
   SHOP_ID: "",
@@ -44,35 +47,52 @@ const DEFAULT_CONFIG = {
 
 function readConfigFile(p) {
   try {
-    return JSON.parse(fs.readFileSync(p, "utf8"));
-  } catch {
+    // strip a UTF-8 BOM so configs saved by Windows Notepad still parse
+    return JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
+  } catch (e) {
+    // a file that EXISTS but won't parse is worth shouting about — it is
+    // silently replaced by the defaults otherwise (the "my edits do
+    // nothing" mystery). Logged to pos-server.log on boot.
+    try {
+      if (fs.existsSync(p))
+        console.error(`[config] WARNING: ${p} exists but could not be parsed (${e.message}) — check for missing commas/quotes`);
+    } catch {}
     return null;
   }
 }
 
-function ensureConfig() {
+function configCandidates() {
   const exeDir = path.dirname(process.execPath);
-  const candidates = isDev
+  const list = isDev
     ? [path.join(projectRoot, "pos-config.json")]
     : [path.join(exeDir, "pos-config.json")];
+  // Read-only install dirs (e.g. Program Files) can't hold the config, so the
+  // copy in userData is a FIRST-CLASS location: it must be READ too. It used
+  // to be write-only, which made every launch overwrite the user's edits
+  // with the defaults (SHOP_ID/CONTROL_URL mysteriously emptied).
+  list.push(path.join(app.getPath("userData"), "pos-config.json"));
+  return list;
+}
+
+function ensureConfig() {
+  const candidates = configCandidates();
+  // 1) use the first config that exists (next to the exe wins if both do)
   for (const p of candidates) {
     const cfg = readConfigFile(p);
-    if (cfg) return cfg;
+    if (cfg) return { cfg, from: p };
   }
+  // 2) first run anywhere: create one to edit — exe dir if writable,
+  //    otherwise userData (always writable, so this always succeeds)
   for (const p of candidates) {
     try {
       fs.writeFileSync(p, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n");
       firstRunDialog(p);
-      return { ...DEFAULT_CONFIG };
+      return { cfg: { ...DEFAULT_CONFIG }, from: `${p} (new defaults)` };
     } catch {
-      /* read-only location */
+      /* read-only location — try the next candidate */
     }
   }
-  const u = path.join(app.getPath("userData"), "pos-config.json");
-  fs.mkdirSync(path.dirname(u), { recursive: true });
-  fs.writeFileSync(u, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n");
-  firstRunDialog(u);
-  return { ...DEFAULT_CONFIG };
+  return { cfg: { ...DEFAULT_CONFIG }, from: "built-in defaults" };
 }
 
 function firstRunDialog(file) {
@@ -89,6 +109,8 @@ function firstRunDialog(file) {
   if (open) shell.openPath(path.dirname(file));
 }
 
+/** signs the local shop login session -- generated once per machine, not a
+ *  real secret (the shop owner owns this machine and their own session) */
 function ensureSecret() {
   const f = path.join(app.getPath("userData"), "pos-secret.json");
   const j = readConfigFile(f);
@@ -98,10 +120,12 @@ function ensureSecret() {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, JSON.stringify({ ADMIN_JWT_SECRET: s }, null, 2));
   } catch {
-    /* if this fails the session just will not survive a restart */
+    /* if this fails the session just won't survive a restart */
   }
   return s;
 }
+
+/* -- server lifecycle ---------------------------------------------------- */
 
 function freePort(preferred) {
   return new Promise((resolve) => {
@@ -124,6 +148,16 @@ function startServer() {
   const logFile = path.join(app.getPath("userData"), "pos-server.log");
   const log = fs.createWriteStream(logFile, { flags: "a" });
   log.write(`\n=== ${new Date().toISOString()} on 127.0.0.1:${serverPort} ===\n`);
+  // effective config — the FIRST thing to check when activation misbehaves:
+  // it shows WHICH pos-config.json was loaded and the values in force.
+  if (configBootInfo) {
+    log.write(`[config] loaded from: ${configBootInfo.from}\n`);
+    log.write(
+      `[config] SHOP_ID=${configBootInfo.cfg.SHOP_ID || "(empty)"}  ` +
+        `DB_JSON_URL=${configBootInfo.cfg.DB_JSON_URL || "(not set)"}  ` +
+        `CONTROL_URL=${configBootInfo.cfg.CONTROL_URL || "(not set)"}\n`,
+    );
+  }
   child = fork(serverJs, [], {
     env: {
       ...process.env,
@@ -143,7 +177,8 @@ function startServer() {
     if (++restarts > 3) {
       dialog.showErrorBox(
         PRODUCT,
-        `The POS server keeps stopping (code ${code}).\n` + `Log: ${logFile}`,
+        `The POS server keeps stopping (code ${code}).\n` +
+          `Log: ${logFile}`,
       );
       app.quit();
       return;
@@ -155,6 +190,7 @@ function startServer() {
 function killChild() {
   if (!child?.pid) return;
   if (process.platform === "win32") {
+    // taskkill also ends any grandchild worker processes
     spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
   } else {
     child.kill();
@@ -178,6 +214,8 @@ function waitForServer(port, ms = 30000) {
   });
 }
 
+/* -- window --------------------------------------------------------------- */
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1366,
@@ -197,6 +235,8 @@ function createWindow() {
   });
 }
 
+/* -- app bootstrap -------------------------------------------------------- */
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -208,11 +248,21 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
-    const cfg = ensureConfig();
+    const { cfg, from } = ensureConfig();
+    configBootInfo = { cfg, from };
+    // string values from the config become server env (SHOP_ID, DB_JSON_URL,
+    // CONTROL_URL ...); the generated session secret is the fallback.
+    // Values are trimmed and stripped of stray quotes — the two classic
+    // copy-paste accidents that break URLs in ways that are hard to see.
     serverEnv = {
       ADMIN_JWT_SECRET: ensureSecret(),
       ...Object.fromEntries(
-        Object.entries(cfg).filter(([, v]) => typeof v === "string" && v),
+        Object.entries(cfg)
+          .map(([k, v]) => [
+            k,
+            typeof v === "string" ? v.trim().replace(/^"+|"+$/g, "") : v,
+          ])
+          .filter(([, v]) => typeof v === "string" && v),
       ),
     };
     serverPort = (await freePort(PREFERRED_PORT)) || (await anyPort());

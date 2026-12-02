@@ -17,13 +17,28 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "MISSING_PARAMS" }, { status: 400 });
   }
-  const cid = String(b.cid ?? "").trim().toUpperCase();
+  const cid = String(b.cid ?? "")
+    .trim()
+    .toUpperCase();
   const ds = String(b.ds ?? "").trim();
   const fp = String(b.fp ?? "").trim();
   if (!cid || !ds)
     return NextResponse.json({ error: "MISSING_PARAMS" }, { status: 400 });
-  const r = await claimDevice(cid, ds, fp);
-  return r.ok
-    ? NextResponse.json({ code: r.code, serverTime: Date.now() })
-    : NextResponse.json({ error: r.error }, { status: r.status });
+  try {
+    const r = await claimDevice(cid, ds, fp);
+    return r.ok
+      ? NextResponse.json({ code: r.code, serverTime: Date.now() })
+      : NextResponse.json(
+          { error: r.error, detail: r.detail },
+          { status: r.status },
+        );
+  } catch (e: any) {
+    // never crash with an HTML 500 — the shop build would show a misleading
+    // "could not read the registry" instead of the real reason
+    console.error("[claim] crashed:", e?.message);
+    return NextResponse.json(
+      { error: "CONTROL_CRASH", detail: String(e?.message ?? e).slice(0, 200) },
+      { status: 500 },
+    );
+  }
 }

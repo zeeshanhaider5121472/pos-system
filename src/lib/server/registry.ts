@@ -6,8 +6,13 @@
 // Because db.json is publicly readable, it must NEVER contain raw secrets:
 //  - device binding stores sha256(deviceSecret), not the secret itself
 //  - shop login passwords store scrypt(salt, password), never plaintext
+import {
+  createHash,
+  randomBytes,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
 import nacl from "tweetnacl";
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 export interface ShopAdmin {
   user: string;
@@ -33,7 +38,11 @@ export interface Registry {
   shops: RegistryShop[];
 }
 
-export const emptyRegistry = (): Registry => ({ v: 1, updatedAt: 0, shops: [] });
+export const emptyRegistry = (): Registry => ({
+  v: 1,
+  updatedAt: 0,
+  shops: [],
+});
 
 function normalizeRegistry(db: any): Registry {
   if (!db || typeof db !== "object" || !Array.isArray(db.shops))
@@ -86,20 +95,26 @@ let STATIC_CACHE: { db: Registry; at: number } | null = null;
 export async function readRegistryStatic(
   opts: { allowCache?: boolean } = {},
 ): Promise<Registry> {
-  const url = process.env.DB_JSON_URL;
+  const url = process.env.DB_JSON_URL?.trim();
   if (!url) throw new Error("DB_JSON_URL_NOT_CONFIGURED");
   try {
     const res = await fetch(
       `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.timeout(15_000) },
     );
-    if (!res.ok) throw new Error(`DB_JSON_HTTP_${res.status}`);
+    if (!res.ok) throw new Error(`DB_JSON_HTTP_${res.status} (${url})`);
     const db = normalizeRegistry(await res.json());
     STATIC_CACHE = { db, at: Date.now() };
     return db;
-  } catch (e) {
+  } catch (e: any) {
     if (opts.allowCache && STATIC_CACHE) return STATIC_CACHE.db;
-    throw e;
+    // keep the original reason (ENOTFOUND / ETIMEDOUT / timeout / …) so the
+    // API can tell the user exactly WHAT failed and WHERE
+    const cause =
+      e?.name === "TimeoutError" || e?.cause?.name === "TimeoutError"
+        ? "timed out"
+        : (e?.cause?.code ?? e?.message ?? String(e));
+    throw new Error(`DB_JSON_FETCH_FAILED (${url}): ${cause}`);
   }
 }
 
@@ -204,7 +219,9 @@ export function buildCode(rec: RegistryShop): string {
 
 export type ClaimResult =
   | { ok: true; code: string }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; detail?: string };
+
+const brief = (e: any) => String(e?.message ?? e).slice(0, 200);
 
 export async function claimDevice(
   cid: string,
@@ -212,12 +229,23 @@ export async function claimDevice(
   fp: string,
 ): Promise<ClaimResult> {
   if (!process.env.GITHUB_TOKEN || !process.env.LICENSE_PRIVATE_KEY)
-    return { ok: false, status: 503, error: "NOT_CONTROL_SERVER" };
+    return {
+      ok: false,
+      status: 503,
+      error: "NOT_CONTROL_SERVER",
+      detail:
+        "GITHUB_TOKEN or LICENSE_PRIVATE_KEY missing on this server (set them in the Vercel control project)",
+    };
   let db: Registry;
   try {
     ({ db } = await readRegistryGithub());
-  } catch {
-    return { ok: false, status: 502, error: "REGISTRY_UNREACHABLE" };
+  } catch (e) {
+    return {
+      ok: false,
+      status: 502,
+      error: "REGISTRY_READ_FAILED",
+      detail: brief(e), // e.g. GITHUB_READ_401 = expired token
+    };
   }
   const rec = db.shops.find((s) => s.cid === cid);
   if (!rec) return { ok: false, status: 404, error: "UNKNOWN_SHOP" };
@@ -229,13 +257,28 @@ export async function claimDevice(
   if (!rec.dsHash || !rec.code) {
     rec.dsHash = h;
     rec.fp = fp;
-    rec.code = buildCode(rec);
+    try {
+      rec.code = buildCode(rec);
+    } catch {
+      return {
+        ok: false,
+        status: 500,
+        error: "SIGN_KEY_ERROR",
+        detail:
+          "LICENSE_PRIVATE_KEY on the server is missing/malformed (need the 128-hex private key, no quotes/prefix)",
+      };
+    }
     rec.updatedAt = Date.now();
     db.updatedAt = Date.now();
     try {
       await commitRegistry(db, `claim: ${cid} device bound`);
-    } catch {
-      return { ok: false, status: 502, error: "REGISTRY_UNREACHABLE" };
+    } catch (e) {
+      return {
+        ok: false,
+        status: 502,
+        error: "REGISTRY_WRITE_FAILED",
+        detail: brief(e), // e.g. GITHUB_COMMIT_403 = token has no write access
+      };
     }
   }
   return { ok: true, code: rec.code! };
@@ -256,7 +299,9 @@ export function sanitizeShop(b: any, prev?: RegistryShop): RegistryShop {
     plan: ["monthly", "quarterly", "yearly"].includes(b.plan)
       ? b.plan
       : "monthly",
-    expiry: /^\d{4}-\d{2}-\d{2}$/.test(b.expiry ?? "") ? b.expiry : "1970-01-01",
+    expiry: /^\d{4}-\d{2}-\d{2}$/.test(b.expiry ?? "")
+      ? b.expiry
+      : "1970-01-01",
     dsHash: b.ds === null ? "" : (prev?.dsHash ?? ""), // reset binding
     fp: prev?.fp ?? "",
     features: Object.fromEntries(
@@ -283,7 +328,8 @@ export function sanitizeShop(b: any, prev?: RegistryShop): RegistryShop {
   const user = clean(b.admin?.user, 24).toLowerCase();
   const pass = String(b.admin?.pass ?? "");
   if (prev?.admin) {
-    if (pass) rec.admin = { user: user || prev.admin.user, ...hashPassword(pass) };
+    if (pass)
+      rec.admin = { user: user || prev.admin.user, ...hashPassword(pass) };
     else if (user) rec.admin = { ...prev.admin, user };
   } else if (pass && user) {
     rec.admin = { user, ...hashPassword(pass) };
