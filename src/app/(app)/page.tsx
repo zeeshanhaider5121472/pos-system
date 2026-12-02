@@ -1,33 +1,29 @@
 "use client";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  shareReceiptOnWhatsApp,
-  useBranding,
-  useFeature,
-} from "@/lib/branding";
 import { db, getSetting, type Sale } from "@/lib/db";
 import { dayStart, money } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { getLicense } from "@/lib/license";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   AlertTriangle,
-  MessageCircle,
   PackageX,
-  PiggyBank,
   Printer,
   ShoppingBag,
   TrendingUp,
   UserRound,
+  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 
 export default function Dashboard() {
   const { t } = useT();
-  const branding = useBranding();
+  const lic = useLiveQuery(() => getLicense(), undefined);
+  const branding = lic?.branding ?? {};
   const cur = String(branding.currency ?? "Rs");
-  const whatsappOn = useFeature("whatsappReceipt");
   const { print, holder } = useReceiptPrinter(branding);
 
   const agg = useLiveQuery(async () => {
@@ -37,19 +33,6 @@ export default function Dashboard() {
       .toArray();
     const paid = sales.filter((s) => s.status === "paid");
     const revenue = paid.reduce((a, s) => a + s.total, 0);
-    // same formula as the Reports page so both numbers always match:
-    // item revenue - item discount - cost of the sold units
-    const profit = paid.reduce(
-      (a, s) =>
-        a +
-        s.items.reduce(
-          (b, i) =>
-            b +
-            (i.qty * i.unitPrice - (i.discount ?? 0) - i.qty * (i.cost ?? 0)),
-          0,
-        ),
-      0,
-    );
     const low = (await db.variants.toArray()).filter(
       (v) => v.stock <= v.reorderLevel,
     );
@@ -87,7 +70,6 @@ export default function Dashboard() {
     const lastBackup = (await getSetting("lastBackupAt")) as number | undefined;
     return {
       revenue,
-      profit,
       count: paid.length,
       low,
       recent,
@@ -103,15 +85,15 @@ export default function Dashboard() {
       cls: "text-emerald-600",
     },
     {
-      icon: PiggyBank,
-      label: t("profit"),
-      v: money(agg.profit, cur),
-      cls: "text-sky-600",
-    },
-    {
       icon: ShoppingBag,
       label: t("transactions"),
       v: String(agg.count),
+      cls: "",
+    },
+    {
+      icon: Wallet,
+      label: t("avgBasket"),
+      v: money(agg.count ? agg.revenue / agg.count : 0, cur),
       cls: "",
     },
     {
@@ -185,20 +167,34 @@ export default function Dashboard() {
                   </p>
                 </div>
                 <span
-                  className={`num shrink-0 font-semibold ${s.status === "paid" ? "text-emerald-600" : "text-muted-foreground"}`}
+                  className={`num shrink-0 font-semibold ${
+                    s.status === "paid"
+                      ? "text-emerald-600"
+                      : s.status === "refunded"
+                        ? "text-red-600 line-through"
+                        : "text-muted-foreground"
+                  }`}
                 >
-                  {money(s.total, cur)} · {s.status}
+                  {money(s.total, cur)}
                 </span>
-                {whatsappOn && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
+                <span
+                  className={`shrink-0 text-xs font-semibold ${
+                    s.status === "refunded"
+                      ? "text-red-600"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {s.status === "refunded"
+                    ? t("returned")
+                    : s.status === "held"
+                      ? t("statusHeld")
+                      : t("statusPaid")}
+                </span>
+                {s.status === "paid" && (
+                  <ReturnSaleButton
+                    saleId={s.id!}
                     className="size-8 shrink-0"
-                    title={t("whatsapp")}
-                    onClick={() => shareReceiptOnWhatsApp(s, branding)}
-                  >
-                    <MessageCircle className="size-4" />
-                  </Button>
+                  />
                 )}
                 <Button
                   size="icon"

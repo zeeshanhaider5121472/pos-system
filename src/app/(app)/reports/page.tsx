@@ -8,6 +8,7 @@ import {
   TrendChart,
 } from "@/components/Charts";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,11 @@ export default function Reports() {
   const [mixType, setMixType] = useState<"pie" | "bars">("pie");
   // which metric the daily pie chart shows — revenue or profit
   const [pieMetric, setPieMetric] = useState<"r" | "p">("r");
+
+  // Search queries per report table
+  const [productSearch, setProductSearch] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [salesSearch, setSalesSearch] = useState("");
 
   // default range = last 30 days, computed on the client only (new Date()
   // must not run during the prerender pass with Cache Components)
@@ -214,6 +220,41 @@ export default function Reports() {
     };
   }, [range]);
 
+  const qProd = productSearch.trim().toLowerCase();
+  const filteredProducts = (data?.rows ?? []).filter(
+    (r) =>
+      !qProd ||
+      r.name.toLowerCase().includes(qProd) ||
+      r.sku.toLowerCase().includes(qProd),
+  );
+
+  const qCust = customerSearch.trim().toLowerCase();
+  const filteredCustomers = (data?.byCust ?? []).filter(
+    (c) =>
+      !qCust ||
+      c.name.toLowerCase().includes(qCust) ||
+      c.phone.toLowerCase().includes(qCust),
+  );
+
+  const qSales = salesSearch.trim().toLowerCase();
+  const filteredSales = (data?.sales ?? []).filter((s) => {
+    if (!qSales) return true;
+    const receipt = String(s.receiptNo ?? `#${s.id}`).toLowerCase();
+    const custName = (s.customerName ?? t("walkIn")).toLowerCase();
+    const custPhone = (s.customerPhone ?? "").toLowerCase();
+    const itemMatch = s.items.some(
+      (i) =>
+        i.name.toLowerCase().includes(qSales) ||
+        i.sku.toLowerCase().includes(qSales),
+    );
+    return (
+      receipt.includes(qSales) ||
+      custName.includes(qSales) ||
+      custPhone.includes(qSales) ||
+      itemMatch
+    );
+  });
+
   function csv(name: string, headers: string[], rows: (string | number)[][]) {
     if (!range) return;
     const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
@@ -231,7 +272,7 @@ export default function Reports() {
       csv(
         "sales-by-product",
         ["SKU", "Name", "Qty", "Revenue", "Profit"],
-        (data?.rows ?? []).map((r) => [
+        filteredProducts.map((r) => [
           r.sku,
           r.name,
           r.qty,
@@ -243,7 +284,7 @@ export default function Reports() {
       csv(
         "all-sales",
         ["Receipt", "Date", "Customer", "Phone", "Items", "Payment", "Total"],
-        (data?.sales ?? []).map((s) => [
+        filteredSales.map((s) => [
           s.receiptNo ?? `#${s.id}`,
           new Date(s.ts).toLocaleString("en-GB"),
           s.customerName ?? t("walkIn"),
@@ -257,7 +298,7 @@ export default function Reports() {
       csv(
         "sales-by-customer",
         ["Name", "Phone", "Bills", "Items", "TotalSpent"],
-        (data?.byCust ?? []).map((c) => [
+        filteredCustomers.map((c) => [
           c.name,
           c.phone,
           c.bills,
@@ -280,7 +321,7 @@ export default function Reports() {
           title: t("salesByProduct"),
           filename: `sales-by-product-${range.from}-${range.to}.pdf`,
           columns: [t("sku"), t("name"), t("qty"), t("revenue"), t("profit")],
-          rows: (data?.rows ?? []).map((r) => [
+          rows: filteredProducts.map((r) => [
             r.sku,
             r.name,
             r.qty,
@@ -302,7 +343,7 @@ export default function Reports() {
             t("method"),
             t("total"),
           ],
-          rows: (data?.sales ?? []).map((s) => [
+          rows: filteredSales.map((s) => [
             s.receiptNo ?? `#${s.id}`,
             new Date(s.ts).toLocaleString("en-GB"),
             s.customerName ?? t("walkIn"),
@@ -324,7 +365,7 @@ export default function Reports() {
             t("items"),
             t("totalSpent"),
           ],
-          rows: (data?.byCust ?? []).map((c) => [
+          rows: filteredCustomers.map((c) => [
             c.name,
             c.phone,
             c.bills,
@@ -583,120 +624,147 @@ export default function Reports() {
               format={fmt}
             />
           </ChartCard>
-          <Card>
-            <CardContent className="p-4">
-              <h2 className="mb-2 text-sm font-semibold">
-                {t("salesByProduct")}
-              </h2>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className={tableHead}>
-                    <th className="py-1.5">{t("sku")}</th>
-                    <th>{t("name")}</th>
-                    <th>{t("qty")}</th>
-                    <th>{t("revenue")}</th>
-                    <th>{t("profit")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(data?.rows ?? []).map((r) => (
-                    <tr key={r.sku} className="border-b last:border-0">
-                      <td className="num py-1.5 text-xs text-muted-foreground">
-                        {r.sku}
-                      </td>
-                      <td className="py-1.5">{r.name}</td>
-                      <td className="num">{r.qty}</td>
-                      <td className="num">{money(r.revenue, cur)}</td>
-                      <td className="num text-emerald-600">
-                        {money(r.profit, cur)}
-                      </td>
+          <Card className="flex h-96 flex-col overflow-hidden">
+            <CardContent className="flex h-full flex-col p-4">
+              <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">{t("salesByProduct")}</h2>
+                <Input
+                  type="search"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  placeholder={t("search") || "Search product or SKU..."}
+                  className="h-8 w-56 text-xs"
+                />
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead className="sticky top-0 z-10 bg-card">
+                    <tr className={tableHead}>
+                      <th className="py-1.5">{t("sku")}</th>
+                      <th className="py-1.5">{t("name")}</th>
+                      <th className="py-1.5">{t("qty")}</th>
+                      <th className="py-1.5">{t("revenue")}</th>
+                      <th className="py-1.5">{t("profit")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              {(data?.rows ?? []).length === 0 && (
-                <p className="py-6 text-center text-sm text-muted-foreground">
-                  {t("noData")}
-                </p>
-              )}
+                  </thead>
+                  <tbody>
+                    {filteredProducts.map((r) => (
+                      <tr key={r.sku} className="border-b last:border-0">
+                        <td className="num py-1.5 text-xs text-muted-foreground">
+                          {r.sku}
+                        </td>
+                        <td className="py-1.5">{r.name}</td>
+                        <td className="num py-1.5">{r.qty}</td>
+                        <td className="num py-1.5">{money(r.revenue, cur)}</td>
+                        <td className="num py-1.5 text-emerald-600">
+                          {money(r.profit, cur)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {filteredProducts.length === 0 && (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    {qProd
+                      ? t("noResults") || "No matching products"
+                      : t("noData")}
+                  </p>
+                )}
+              </div>
             </CardContent>
           </Card>
         </>
       )}
 
       {rt === "sales" && (
-        <Card>
-          <CardContent className="p-4">
-            <h2 className="mb-2 text-sm font-semibold">{t("allSales")}</h2>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className={tableHead}>
-                  <th className="py-1.5">{t("receiptNo")}</th>
-                  <th>{t("date")}</th>
-                  <th>{t("customer")}</th>
-                  <th>{t("items")}</th>
-                  <th>{t("method")}</th>
-                  <th className="text-right">{t("total")}</th>
-                  <th className="w-16" />
-                </tr>
-              </thead>
-              <tbody>
-                {(data?.sales ?? []).map((s) => (
-                  <tr key={s.id} className="border-b last:border-0">
-                    <td className="num py-1.5 text-xs">
-                      {s.receiptNo ?? `#${s.id}`}
-                    </td>
-                    <td className="num py-1.5 text-xs text-muted-foreground">
-                      {new Date(s.ts).toLocaleString("en-GB")}
-                    </td>
-                    <td className="max-w-40 truncate py-1.5">
-                      {s.customerName ?? t("walkIn")}
-                      {s.customerPhone && (
-                        <span className="num block text-xs text-muted-foreground">
-                          {s.customerPhone}
-                        </span>
-                      )}
-                    </td>
-                    <td className="num py-1.5">
-                      {s.items.reduce((a, i) => a + i.qty, 0)}
-                    </td>
-                    <td className="py-1.5 text-xs">
-                      {s.payments.map((p) => t(p.method)).join("+")}
-                    </td>
-                    <td className="num py-1.5 text-right font-medium">
-                      {money(s.total, cur)}
-                    </td>
-                    <td className="py-1.5 text-right">
-                      {whatsappOn && (
+        <Card className="flex h-[32rem] flex-col overflow-hidden">
+          <CardContent className="flex h-full flex-col p-4">
+            <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">{t("allSales")}</h2>
+              <Input
+                type="search"
+                value={salesSearch}
+                onChange={(e) => setSalesSearch(e.target.value)}
+                placeholder={
+                  t("searchSales") || "Search receipt, customer, item..."
+                }
+                className="h-8 w-60 text-xs"
+              />
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead className="sticky top-0 z-10 bg-card">
+                  <tr className={tableHead}>
+                    <th className="py-1.5">{t("receiptNo")}</th>
+                    <th className="py-1.5">{t("date")}</th>
+                    <th className="py-1.5">{t("customer")}</th>
+                    <th className="py-1.5">{t("items")}</th>
+                    <th className="py-1.5">{t("method")}</th>
+                    <th className="py-1.5 text-right">{t("total")}</th>
+                    <th className="w-16" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSales.map((s) => (
+                    <tr key={s.id} className="border-b last:border-0">
+                      <td className="num py-1.5 text-xs">
+                        {s.receiptNo ?? `#${s.id}`}
+                      </td>
+                      <td className="num py-1.5 text-xs text-muted-foreground">
+                        {new Date(s.ts).toLocaleString("en-GB")}
+                      </td>
+                      <td className="max-w-40 truncate py-1.5">
+                        {s.customerName ?? t("walkIn")}
+                        {s.customerPhone && (
+                          <span className="num block text-xs text-muted-foreground">
+                            {s.customerPhone}
+                          </span>
+                        )}
+                      </td>
+                      <td className="num py-1.5">
+                        {s.items.reduce((a, i) => a + i.qty, 0)}
+                      </td>
+                      <td className="py-1.5 text-xs">
+                        {s.payments.map((p) => t(p.method)).join("+")}
+                      </td>
+                      <td className="num py-1.5 text-right font-medium">
+                        {money(s.total, cur)}
+                      </td>
+                      <td className="py-1.5 text-right whitespace-nowrap">
+                        {whatsappOn && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7"
+                            title={t("whatsapp")}
+                            onClick={() => shareReceiptOnWhatsApp(s, branding)}
+                          >
+                            <MessageCircle className="size-3.5" />
+                          </Button>
+                        )}
+                        {s.status === "paid" && (
+                          <ReturnSaleButton saleId={s.id!} className="size-7" />
+                        )}
                         <Button
                           size="icon"
                           variant="ghost"
                           className="size-7"
-                          title={t("whatsapp")}
-                          onClick={() => shareReceiptOnWhatsApp(s, branding)}
+                          title={t("print")}
+                          onClick={() => print(s)}
                         >
-                          <MessageCircle className="size-3.5" />
+                          <Printer className="size-3.5" />
                         </Button>
-                      )}
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="size-7"
-                        title={t("print")}
-                        onClick={() => print(s)}
-                      >
-                        <Printer className="size-3.5" />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {(data?.sales ?? []).length === 0 && (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                {t("noData")}
-              </p>
-            )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {filteredSales.length === 0 && (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {qSales ? t("noResults") || "No matching sales" : t("noData")}
+                </p>
+              )}
+            </div>
           </CardContent>
         </Card>
       )}
@@ -714,45 +782,58 @@ export default function Reports() {
               format={fmt}
             />
           </ChartCard>
-          <Card>
-            <CardContent className="p-4">
-              <h2 className="mb-2 text-sm font-semibold">
-                {t("salesByCustomer")}
-              </h2>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className={tableHead}>
-                    <th className="py-1.5">{t("name")}</th>
-                    <th>{t("phone")}</th>
-                    <th>{t("bills")}</th>
-                    <th>{t("items")}</th>
-                    <th className="text-right">{t("totalSpent")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(data?.byCust ?? []).map((c) => (
-                    <tr
-                      key={c.phone || c.name}
-                      className="border-b last:border-0"
-                    >
-                      <td className="py-1.5">{c.name}</td>
-                      <td className="num py-1.5 text-xs text-muted-foreground">
-                        {c.phone}
-                      </td>
-                      <td className="num py-1.5">{c.bills}</td>
-                      <td className="num py-1.5">{c.items}</td>
-                      <td className="num py-1.5 text-right font-medium">
-                        {money(c.spent, cur)}
-                      </td>
+          <Card className="flex h-96 flex-col overflow-hidden">
+            <CardContent className="flex h-full flex-col p-4">
+              <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">
+                  {t("salesByCustomer")}
+                </h2>
+                <Input
+                  type="search"
+                  value={customerSearch}
+                  onChange={(e) => setCustomerSearch(e.target.value)}
+                  placeholder={t("searchCustomer") || "Search name or phone..."}
+                  className="h-8 w-56 text-xs"
+                />
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead className="sticky top-0 z-10 bg-card">
+                    <tr className={tableHead}>
+                      <th className="py-1.5">{t("name")}</th>
+                      <th className="py-1.5">{t("phone")}</th>
+                      <th className="py-1.5">{t("bills")}</th>
+                      <th className="py-1.5">{t("items")}</th>
+                      <th className="py-1.5 text-right">{t("totalSpent")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              {(data?.byCust ?? []).length === 0 && (
-                <p className="py-6 text-center text-sm text-muted-foreground">
-                  {t("noData")}
-                </p>
-              )}
+                  </thead>
+                  <tbody>
+                    {filteredCustomers.map((c) => (
+                      <tr
+                        key={c.phone || c.name}
+                        className="border-b last:border-0"
+                      >
+                        <td className="py-1.5">{c.name}</td>
+                        <td className="num py-1.5 text-xs text-muted-foreground">
+                          {c.phone}
+                        </td>
+                        <td className="num py-1.5">{c.bills}</td>
+                        <td className="num py-1.5">{c.items}</td>
+                        <td className="num py-1.5 text-right font-medium">
+                          {money(c.spent, cur)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {filteredCustomers.length === 0 && (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    {qCust
+                      ? t("noResults") || "No matching customers"
+                      : t("noData")}
+                  </p>
+                )}
+              </div>
             </CardContent>
           </Card>
         </>

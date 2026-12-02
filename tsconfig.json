@@ -29,7 +29,8 @@
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
     "**/*.mts",
-    "src/app/api/shop/login/route.tsx="
+    "src/app/api/shop/login/route.tsx=",
+    "src/app/(app)/reports/page"
   ],
   "exclude": ["node_modules"]
 }

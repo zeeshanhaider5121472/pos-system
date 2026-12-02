@@ -2,16 +2,27 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* Font system: the user picks fonts in Settings; the app layout applies the
+   choice by setting --font-app (Latin) and --font-ur-app (Arabic script) on
+   <html>. Stacks are Latin-first with a per-glyph Urdu fallback, so mixed
+   English/Urdu text renders each script with its own font automatically. */
+:root {
+  --font-app: var(--font-inter);
+  --font-ur-app: var(--font-nastaliq);
+}
+body {
+  font-family: var(--font-app), var(--font-ur-app), ui-sans-serif, system-ui,
+    sans-serif;
+}
 .urdu {
-  font-family: var(--font-nastaliq), serif;
+  font-family: var(--font-ur-app), var(--font-app), serif;
 }
 html[dir="rtl"] {
-  font-family: var(--font-nastaliq), serif;
+  font-family: var(--font-ur-app), var(--font-app), serif;
 }
 .num {
   font-variant-numeric: tabular-nums;
 }
-
 .receipt-holder {
   position: fixed;
   left: -10000px;

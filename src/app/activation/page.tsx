@@ -155,12 +155,14 @@ export default function Activation() {
         {msg && (
           <p className="text-center text-sm font-medium text-blue-600">{msg}</p>
         )}
-        {snap && ["active", "warning", "grace"].includes(state) && (
+        {snap && ["active", "warning", "grace", "locked"].includes(state) && (
           <Link
             href="/"
             className="block text-center text-sm font-semibold text-emerald-600 hover:underline"
           >
-            {t("openApp")} →
+            {state === "locked" || state === "grace"
+              ? `${t("openApp")} (${t("readOnlyModeShort")}) →`
+              : `${t("openApp")} →`}
           </Link>
         )}
       </div>

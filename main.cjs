@@ -46,36 +46,44 @@ const DEFAULT_CONFIG = {
 
 function readConfigFile(p) {
   try {
-    return JSON.parse(fs.readFileSync(p, "utf8"));
+    // strip a UTF-8 BOM so configs saved by Windows Notepad still parse
+    return JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
   } catch {
     return null;
   }
 }
 
-function ensureConfig() {
+function configCandidates() {
   const exeDir = path.dirname(process.execPath);
-  const candidates = isDev
+  const list = isDev
     ? [path.join(projectRoot, "pos-config.json")]
     : [path.join(exeDir, "pos-config.json")];
+  // Read-only install dirs (e.g. Program Files) can't hold the config, so the
+  // copy in userData is a FIRST-CLASS location: it must be READ too. It used
+  // to be write-only, which made every launch overwrite the user's edits
+  // with the defaults (SHOP_ID/CONTROL_URL mysteriously emptied).
+  list.push(path.join(app.getPath("userData"), "pos-config.json"));
+  return list;
+}
+
+function ensureConfig() {
+  const candidates = configCandidates();
+  // 1) use the first config that exists (next to the exe wins if both do)
   for (const p of candidates) {
     const cfg = readConfigFile(p);
     if (cfg) return cfg;
   }
-  // first run: create a config to edit, prefer next to the exe, fall back
-  // to the user-data folder if the exe folder is read-only (e.g. Program Files)
+  // 2) first run anywhere: create one to edit — exe dir if writable,
+  //    otherwise userData (always writable, so this always succeeds)
   for (const p of candidates) {
     try {
       fs.writeFileSync(p, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n");
       firstRunDialog(p);
       return { ...DEFAULT_CONFIG };
     } catch {
-      /* read-only location */
+      /* read-only location — try the next candidate */
     }
   }
-  const u = path.join(app.getPath("userData"), "pos-config.json");
-  fs.mkdirSync(path.dirname(u), { recursive: true });
-  fs.writeFileSync(u, JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n");
-  firstRunDialog(u);
   return { ...DEFAULT_CONFIG };
 }
 

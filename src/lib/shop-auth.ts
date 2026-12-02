@@ -1,9 +1,13 @@
 "use client";
 // Client-side helper for the shop-owner admin lock.
-// Credentials live in the server environment (SHOP_ID / SHOP_PASSWORD) and are
-// verified by /api/shop/login, so the password is never shipped in the JS bundle.
-// The unlocked flag lives in sessionStorage: it survives reloads but is cleared
-// when the tab/browser is closed, or when the owner presses "Log out Admin".
+// Credentials are PER SHOP, set by the owner in /admin and stored hashed in
+// data/db.json. The shop this install belongs to comes from the activated
+// license (cid) — the server also accepts an explicit SHOP_ID env override.
+// /api/shop/login verifies them server-side, so no password ships in the JS
+// bundle. The unlocked flag lives in sessionStorage: it survives reloads but
+// is cleared when the tab/browser is closed, or when the owner presses
+// "Log out Admin".
+import { getLicense } from "./license";
 import { useEffect, useState } from "react";
 
 const KEY = "shop_admin_unlocked";
@@ -46,10 +50,11 @@ export async function shopLogin(
   password: string,
 ): Promise<ShopLoginResult> {
   try {
+    const lic = await getLicense();
     const r = await fetch("/api/shop/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ shopId, password }),
+      body: JSON.stringify({ shopId, password, cid: lic?.cid ?? "" }),
     });
     if (r.ok) {
       markShopUnlocked();
@@ -72,15 +77,24 @@ export async function shopLogout() {
   }
 }
 
-/** true when the shop admin lock is active on the server (SHOP_ID + SHOP_PASSWORD set) */
+/** true when the shop admin lock is active (a shop is resolved — from the
+ *  license cid or SHOP_ID — AND that shop has login credentials in db.json) */
 export function useShopLockConfigured() {
   const [configured, setConfigured] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
-    fetch("/api/shop/status")
-      .then((r) => r.json())
-      .then((j) => live && setConfigured(Boolean(j?.configured)))
-      .catch(() => live && setConfigured(false));
+    (async () => {
+      try {
+        const lic = await getLicense();
+        const r = await fetch(
+          `/api/shop/status?cid=${encodeURIComponent(lic?.cid ?? "")}`,
+        );
+        const j = await r.json();
+        if (live) setConfigured(Boolean(j?.configured));
+      } catch {
+        if (live) setConfigured(false);
+      }
+    })();
     return () => {
       live = false;
     };

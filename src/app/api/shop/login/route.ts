@@ -1,7 +1,8 @@
 // POST /api/shop/login — shop-owner login that guards product & settings
 // editing. Credentials are PER SHOP now: each record in db.json can carry its
 // own login id + scrypt password hash, set from the owner console (/admin).
-// The build's SHOP_ID decides which record this install belongs to.
+// The shop this install belongs to is resolved like /api/shop/status:
+// SHOP_ID env first, then the cid the app sends from its activated license.
 // Offline: falls back to the last cached copy of the registry, so the lock
 // keeps working after restarts as long as the server has seen db.json once.
 import { readRegistryStatic, verifyPassword } from "@/lib/server/registry";
@@ -9,7 +10,7 @@ import { SignJWT } from "jose";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
-  let body: { shopId?: string; password?: string } = {};
+  let body: { shopId?: string; password?: string; cid?: string } = {};
   try {
     body = await req.json();
   } catch {
@@ -18,7 +19,9 @@ export async function POST(req: NextRequest) {
   const shopId = String(body?.shopId ?? "");
   const password = String(body?.password ?? "");
 
-  const SID = process.env.SHOP_ID?.trim();
+  const SID =
+    process.env.SHOP_ID?.trim() ||
+    String(body?.cid ?? "").trim().toUpperCase();
   if (!SID)
     return NextResponse.json({ error: "not_configured" }, { status: 503 });
 

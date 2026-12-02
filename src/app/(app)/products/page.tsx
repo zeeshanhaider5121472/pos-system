@@ -22,8 +22,8 @@ import {
 } from "@/components/ui/select";
 import { db, type Product, type Variant } from "@/lib/db";
 import { useT } from "@/lib/i18n";
+import { useReadOnly } from "@/lib/use-lic";
 import { useShopLockConfigured, useShopUnlocked } from "@/lib/shop-auth";
-import { useEditable } from "@/lib/use-license";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   PackagePlus,
@@ -254,7 +254,7 @@ function MiniNum({
 }) {
   return (
     <label className="grid gap-0.5">
-      <span className="text-[10px] leading-none text-muted-foreground">
+      <span className="text-[0.625rem] leading-none text-muted-foreground">
         {label}
       </span>
       <Input
@@ -273,19 +273,19 @@ export default function Products() {
   const [form, setForm] = useState<FormState | null>(null); // null = closed
   const [openVar, setOpenVar] = useState<number | null>(null);
   const [pending, setPending] = useState<{ fn: () => void } | null>(null);
-  const products = useLiveQuery(
-    () => db.products.orderBy("name").toArray(),
-    [],
-  );
+  const products = useLiveQuery(() => db.products.orderBy("name").toArray(), []);
   const variants = useLiveQuery(() => db.variants.toArray(), []);
 
-  // shop-owner admin lock
+  // shop-owner admin lock + subscription read-only mode
   const lockConfigured = useShopLockConfigured();
   const unlocked = useShopUnlocked();
-  const editable = useEditable();
+  const ro = useReadOnly();
   const guarded = (fn: () => void) => () => {
-    if (!editable) toast.error(t("subExpired"));
-    else if (lockConfigured === false || unlocked) fn();
+    if (ro) {
+      toast.error(t("readOnlyMode"));
+      return;
+    }
+    if (lockConfigured === false || unlocked) fn();
     else setPending({ fn });
   };
 
@@ -346,7 +346,9 @@ export default function Products() {
       isNaN(Number(f.costPrice)) ||
       Number(f.costPrice) < 0;
     const badPrice =
-      f.price.trim() === "" || isNaN(Number(f.price)) || Number(f.price) < 0;
+      f.price.trim() === "" ||
+      isNaN(Number(f.price)) ||
+      Number(f.price) < 0;
     if (!f.id || f.colors.length > 0) {
       // cost/price are required when creating a product or adding variants
       if (badCost) missing.push(t("costPrice"));
@@ -411,7 +413,9 @@ export default function Products() {
         const existing = new Set(
           (f.rows ?? [])
             .filter((r) => !r._del)
-            .map((r) => `${r.size.toLowerCase()}|${r.color.toLowerCase()}`),
+            .map(
+              (r) => `${r.size.toLowerCase()}|${r.color.toLowerCase()}`,
+            ),
         );
         const news: Variant[] = [];
         let skipped = 0;
@@ -469,7 +473,9 @@ export default function Products() {
       .includes(q.toLowerCase()),
   );
 
-  const requiredMark = <span className="text-destructive">*</span>;
+  const requiredMark = (
+    <span className="text-destructive">*</span>
+  );
   const optionalMark = (
     <span className="font-normal text-muted-foreground">({t("optional")})</span>
   );
@@ -486,10 +492,7 @@ export default function Products() {
             className="pl-9"
           />
         </div>
-        <Button
-          disabled={!editable}
-          onClick={guarded(() => setForm({ ...blank }))}
-        >
+        <Button onClick={guarded(() => setForm({ ...blank }))}>
           <PackagePlus className="mr-1.5 size-4" />
           {t("addProduct")}
         </Button>
@@ -502,28 +505,11 @@ export default function Products() {
         </div>
       )}
 
-      {!editable && (
-        <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-900/70 dark:bg-red-950/20 dark:text-red-400">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-          {t("subExpired")}
-        </div>
-      )}
-
       {shown.map((p) => {
         const vs = (variants ?? []).filter((v) => v.productId === p.id);
         const stock = vs.reduce((a, v) => a + v.stock, 0);
-        // any variant at/below its reorder level marks the whole product red
-        const lowCount = vs.filter((v) => v.stock <= v.reorderLevel).length;
-        const low = lowCount > 0;
         return (
-          <Card
-            key={p.id}
-            className={
-              low
-                ? "bg-red-50/60 ring-red-300 dark:bg-red-950/20 dark:ring-red-900/70"
-                : ""
-            }
-          >
+          <Card key={p.id}>
             <CardContent className="p-4">
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
@@ -537,25 +523,15 @@ export default function Products() {
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {p.category} · {p.brand} · {t("stock")}:{" "}
-                    <span
-                      className={`num ${low ? "font-semibold text-red-600" : ""}`}
-                    >
-                      {stock}
-                    </span>
+                    <span className="num">{stock}</span>
                   </p>
                 </div>
-                {low && (
-                  <Badge variant="destructive" className="shrink-0">
-                    {t("lowStock")}
-                  </Badge>
-                )}
                 <Badge variant="secondary" className="num">
                   {vs.length} {t("variants")}
                 </Badge>
                 <Button
                   size="icon"
                   variant="outline"
-                  disabled={!editable}
                   onClick={guarded(() => openEdit(p))}
                 >
                   <Pencil className="size-4" />
@@ -564,7 +540,6 @@ export default function Products() {
                   size="icon"
                   variant="ghost"
                   className="text-red-600"
-                  disabled={!editable}
                   onClick={guarded(() => delProduct(p))}
                 >
                   <Trash2 className="size-4" />
@@ -579,9 +554,7 @@ export default function Products() {
                       </span>
                       <Badge variant="outline">{v.size}</Badge>
                       <Badge variant="outline">{v.color}</Badge>
-                      <span
-                        className={`num ${v.stock <= v.reorderLevel ? "font-semibold text-red-600" : ""}`}
-                      >
+                      <span className="num">
                         {t("stock")}: {v.stock}
                       </span>
                       <span className="num flex-1">
@@ -623,9 +596,7 @@ export default function Products() {
                   />
                 </div>
                 <div className="col-span-2 sm:col-span-1">
-                  <Label>
-                    {t("nameUr")} {optionalMark}
-                  </Label>
+                  <Label>{t("nameUr")} {optionalMark}</Label>
                   <Input
                     className="urdu"
                     value={form.nameUr}
@@ -650,9 +621,7 @@ export default function Products() {
                   </Label>
                   <Input
                     value={form.brand}
-                    onChange={(e) =>
-                      setForm({ ...form, brand: e.target.value })
-                    }
+                    onChange={(e) => setForm({ ...form, brand: e.target.value })}
                   />
                 </div>
                 <div>
@@ -772,7 +741,7 @@ export default function Products() {
                     addPh={t("sizePh")}
                   />
                   {form.sizes.length === 0 && (
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-[0.6875rem] text-muted-foreground">
                       {t("noSizeHint")}
                     </p>
                   )}
@@ -815,9 +784,7 @@ export default function Products() {
                     className="num"
                     inputMode="decimal"
                     value={form.price}
-                    onChange={(e) =>
-                      setForm({ ...form, price: e.target.value })
-                    }
+                    onChange={(e) => setForm({ ...form, price: e.target.value })}
                   />
                 </div>
                 <div>
@@ -828,9 +795,7 @@ export default function Products() {
                     className="num"
                     inputMode="numeric"
                     value={form.stock}
-                    onChange={(e) =>
-                      setForm({ ...form, stock: e.target.value })
-                    }
+                    onChange={(e) => setForm({ ...form, stock: e.target.value })}
                   />
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {t("openingStockHint")}

@@ -1,9 +1,7 @@
 "use client";
-// A4 full-page sales receipt. The language follows the CURRENT Settings →
-// Receipt Language (so re-prints always match today's setting, not the
-// language that happened to be selected when the sale was made). The logo
-// is the fixed bundled file public/icons/logo.png (SHOP_LOGO).
-import { SHOP_LOGO, useReceiptLang } from "@/lib/branding";
+// A4 full-page sales receipt. Labels come from the sale's own receiptLang
+// (set at checkout from Settings → Receipt Language), NOT from the UI
+// language — so an English UI can still print an Urdu receipt.
 import type { Sale } from "@/lib/db";
 import { useState } from "react";
 
@@ -35,6 +33,8 @@ const T = {
     thanks: "Thank you for shopping with us!",
     watermark: "UNPAID — NOT A VALID INVOICE",
     paymentPending: "PAYMENT PENDING",
+    returnedStamp: "RETURNED",
+    returnedOn: "Returned on",
   },
   ur: {
     title: "فروخت کی رسید",
@@ -63,6 +63,8 @@ const T = {
     thanks: "خریداری کا شکریہ!",
     watermark: "ادا نہیں شدہ — درست رسید نہیں",
     paymentPending: "ادائیگی باقی ہے",
+    returnedStamp: "واپس شدہ",
+    returnedOn: "واپسی بتاریخ",
   },
 } as const;
 
@@ -76,7 +78,15 @@ const PAY_UR: Record<string, string> = {
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
-function Row({ l, v, bold }: { l: string; v: string; bold?: boolean }) {
+function Row({
+  l,
+  v,
+  bold,
+}: {
+  l: string;
+  v: string;
+  bold?: boolean;
+}) {
   return (
     <div
       className={`flex justify-between ${bold ? "font-semibold" : "text-black/80"}`}
@@ -96,15 +106,15 @@ export function Receipt({
   branding: Record<string, any>;
   watermark?: boolean;
 }) {
-  const langSetting = useReceiptLang();
-  const lang = langSetting ?? sale.receiptLang ?? "en";
+  const lang = sale.receiptLang ?? "en";
   const L = T[lang === "ur" ? "ur" : "en"];
   const both = lang === "both"; // bilingual: English labels + Urdu accents
   const ur = lang === "ur" || both;
   const cur = String(branding.currency ?? "Rs");
   const taxName = String(branding.taxName ?? "Tax");
-  // the logo is always the file bundled with the app (public/icons/logo.png)
-  const logo = SHOP_LOGO;
+  // logo: license branding logoUrl wins; otherwise the shop's own
+  // public/icons/logo.png (bundled with the app) is used automatically
+  const logo = String(branding.logoUrl ?? "") || "/icons/logo.png";
   const [logoOk, setLogoOk] = useState(true);
   const cash = sale.payments.find((p) => p.method === "cash");
   const change = cash ? cash.amount - sale.total : 0;
@@ -157,7 +167,9 @@ export function Receipt({
       <div className="flex flex-wrap items-baseline justify-between gap-1">
         <h2 className="text-lg font-extrabold tracking-widest">
           {L.title}
-          {both && <span className="urdu ml-2 font-bold">فروخت کی رسید</span>}
+          {both && (
+            <span className="urdu ml-2 font-bold">فروخت کی رسید</span>
+          )}
         </h2>
         <span className="num text-sm font-bold">{no}</span>
       </div>
@@ -172,6 +184,22 @@ export function Receipt({
           {itemCount} {L.items}
         </span>
       </div>
+
+      {/* returned stamp — the whole sale was taken back */}
+      {sale.status === "refunded" && (
+        <div className="mt-2 rounded border-2 border-red-700 px-2 py-1.5 text-center">
+          <p className="text-base font-extrabold tracking-widest text-red-700">
+            {L.returnedStamp}
+            {both && <span className="urdu ml-2 font-bold">واپس شدہ</span>}
+          </p>
+          {sale.returnedAt && (
+            <p className="num text-[11.5px] font-semibold text-red-700">
+              {L.returnedOn}:{" "}
+              {new Date(sale.returnedAt).toLocaleString("en-GB")}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* customer */}
       <div className="mt-3 rounded border border-black/50 px-3 py-2">
@@ -223,9 +251,7 @@ export function Receipt({
               <td className="px-1.5 py-1.5">{i.size}</td>
               <td className="px-1.5 py-1.5">{i.color}</td>
               <td className="num px-1.5 py-1.5 text-right">{i.qty}</td>
-              <td className="num px-1.5 py-1.5 text-right">
-                {fmt(i.unitPrice)}
-              </td>
+              <td className="num px-1.5 py-1.5 text-right">{fmt(i.unitPrice)}</td>
               <td className="num px-1.5 py-1.5 text-right">
                 {i.discount > 0 ? fmt(i.discount) : "—"}
               </td>
@@ -244,7 +270,9 @@ export function Receipt({
           {sale.payments.length === 0 ? (
             <p className="font-bold text-red-700">
               {L.paymentPending}
-              {both && <span className="urdu ml-2">ادائیگی باقی ہے</span>}
+              {both && (
+                <span className="urdu ml-2">ادائیگی باقی ہے</span>
+              )}
             </p>
           ) : (
             sale.payments.map((p) => (

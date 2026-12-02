@@ -1,6 +1,7 @@
 "use client";
-import { useReceiptPrinter } from "@/components/PrintReceipt";
 import { Receipt } from "@/components/Receipt";
+import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,25 +21,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  shareReceiptOnWhatsApp,
-  useBranding,
-  useFeature,
-} from "@/lib/branding";
-import {
-  db,
-  getSetting,
-  type Customer,
-  type Payment,
-  type Sale,
-} from "@/lib/db";
+import { db, getSetting, type Customer, type Payment, type Sale } from "@/lib/db";
 import { money } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { canSell, evaluateLicense } from "@/lib/license";
+import { canSell, evaluateLicense, getLicense } from "@/lib/license";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   Lock,
-  MessageCircle,
   Minus,
   Pause,
   Plus,
@@ -82,9 +71,12 @@ export default function POS() {
   const [lastSale, setLastSale] = useState<Sale | null>(null);
   const [sellable, setSellable] = useState(true);
 
-  const branding = useBranding();
-  const whatsappOn = useFeature("whatsappReceipt");
-  const { print, holder } = useReceiptPrinter(branding);
+  const lic = useLiveQuery(() => getLicense(), undefined);
+  const branding = lic?.branding ?? {};
+  // receiptBranding = license branding + the shop's own uploaded receipt
+  // logo (Settings → Logos) — used for the on-screen preview AND printing
+  const { print, holder, branding: receiptBranding } =
+    useReceiptPrinter(branding);
   const taxRate = Number(branding.taxRate) || 0;
   const cur = String(branding.currency ?? "Rs");
 
@@ -204,7 +196,8 @@ export default function POS() {
     if (!name && !phone) return {};
     try {
       let ex: Customer | undefined;
-      if (phone) ex = await db.customers.where("phone").equals(phone).first();
+      if (phone)
+        ex = await db.customers.where("phone").equals(phone).first();
       else
         ex = await db.customers
           .filter((c) => c.name.toLowerCase() === name.toLowerCase())
@@ -334,14 +327,20 @@ export default function POS() {
     return (
       <div className="grid place-items-center rounded-lg border border-dashed py-24 text-center">
         <Lock className="mx-auto mb-3 size-8 text-muted-foreground" />
-        <p className="text-sm font-medium">{t("graceNote")}</p>
+        <p className="text-sm font-medium">{t("readOnlyMode")}</p>
+        <a
+          href="/activation"
+          className="mt-3 text-sm font-semibold text-emerald-600 hover:underline"
+        >
+          {t("updateSubscription")} →
+        </a>
       </div>
     );
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
       <div>
-        <div className="relative ml-3 mr-5.5 mb-3">
+        <div className="relative mb-3">
           <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
           <Input
             value={q}
@@ -350,41 +349,41 @@ export default function POS() {
             className="pl-9"
           />
         </div>
-        <div className="h-dvh space-y-2 overflow-y-auto p-3">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-            {shown.map((v) => (
-              <Card
-                key={v.id}
-                className="cursor-pointer transition-colors hover:border-foreground/40"
-                onClick={() => add(v)}
-              >
-                <CardContent className="p-3">
-                  <p className="truncate text-[13px] font-medium">{v.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {v.size} · {v.color}
-                  </p>
-                  <div className="mt-2 flex items-center justify-between">
-                    <span className="num text-sm font-semibold text-emerald-600">
-                      {v.price.toLocaleString()}
-                    </span>
-                    <Badge
-                      variant={
-                        v.stock <= v.reorderLevel ? "destructive" : "secondary"
-                      }
-                      className="num"
-                    >
-                      {v.stock}
-                    </Badge>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+          {shown.map((v) => (
+            <Card
+              key={v.id}
+              className="cursor-pointer transition-colors hover:border-foreground/40"
+              onClick={() => add(v)}
+            >
+              <CardContent className="p-3">
+                <p className="truncate text-[0.8125rem] font-medium">{v.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {v.size} · {v.color}
+                </p>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="num text-sm font-semibold text-emerald-600">
+                    {v.price.toLocaleString()}
+                  </span>
+                  <Badge
+                    variant={
+                      v.stock <= v.reorderLevel ? "destructive" : "secondary"
+                    }
+                    className="num"
+                  >
+                    {v.stock}
+                  </Badge>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
         </div>
       </div>
 
-      <div className="flex flex-col rounded-lg border">
-        <div className="max-h-76 flex-1 space-y-2 overflow-y-auto p-3">
+      {/* fixed-height payment panel: doesn't stretch with the products
+          column, stays in view while scrolling, cart list scrolls inside */}
+      <div className="flex flex-col self-start rounded-lg border lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-96px)]">
+        <div className="min-h-30 flex-1 space-y-2 overflow-y-auto p-3">
           {cart.length === 0 && (
             <p className="py-10 text-center text-sm text-muted-foreground">
               {t("emptyCart")}
@@ -396,7 +395,7 @@ export default function POS() {
               className="flex items-center gap-1.5 rounded-md border p-2"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-medium">{l.name}</p>
+                <p className="truncate text-[0.8125rem] font-medium">{l.name}</p>
                 <p className="num text-xs text-muted-foreground">
                   {l.size}/{l.color} · {l.unitPrice}
                 </p>
@@ -433,13 +432,13 @@ export default function POS() {
             </div>
           ))}
         </div>
-        <div className="space-y-2 border-t p-3 text-sm">
+        <div className="shrink-0 space-y-2 border-t p-3 text-sm">
           {/* customer (optional — saved on the sale and printed on receipts) */}
           <div className="space-y-1.5 rounded-md border p-2">
             <div className="flex items-center gap-1.5">
               <UserRound className="size-3.5 text-muted-foreground" />
               <p className="text-xs font-semibold">{t("customer")}</p>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-[0.625rem] text-muted-foreground">
                 ({t("optional")})
               </span>
             </div>
@@ -515,7 +514,7 @@ export default function POS() {
             <Input
               inputMode="numeric"
               className="num h-8 flex-1"
-              placeholder={`${t("discount")} (${cur})`}
+              placeholder={`${t("discount")} (Rs)`}
               value={billDisc}
               onChange={(e) => setBillDisc(e.target.value)}
             />
@@ -570,7 +569,7 @@ export default function POS() {
                     <span className="relative">
                       <Pause className="size-4" />
                       {(held?.length ?? 0) > 0 && (
-                        <span className="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-amber-500 text-[9px] font-bold text-white">
+                        <span className="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-amber-500 text-[0.5625rem] font-bold text-white">
                           {held!.length}
                         </span>
                       )}
@@ -630,25 +629,26 @@ export default function POS() {
           </DialogHeader>
           {lastSale && (
             <div className="max-h-[52vh] overflow-y-auto rounded-lg border bg-white shadow-inner">
-              <Receipt sale={lastSale} branding={branding} />
+              <Receipt sale={lastSale} branding={receiptBranding} />
             </div>
           )}
           <DialogFooter>
+            {lastSale?.status === "paid" && (
+              <ReturnSaleButton
+                saleId={lastSale.id!}
+                labeled
+                onReturned={() =>
+                  setLastSale({
+                    ...lastSale,
+                    status: "refunded",
+                    returnedAt: Date.now(),
+                  })
+                }
+              />
+            )}
             <Button variant="outline" onClick={() => setLastSale(null)}>
               {t("newSale")}
             </Button>
-            {whatsappOn && (
-              <Button
-                variant="outline"
-                disabled={!lastSale}
-                onClick={() =>
-                  lastSale && shareReceiptOnWhatsApp(lastSale, branding)
-                }
-              >
-                <MessageCircle className="mr-1.5 size-4" />
-                {t("whatsapp")}
-              </Button>
-            )}
             <Button
               disabled={!lastSale}
               onClick={() => lastSale && print(lastSale)}

@@ -3,8 +3,6 @@ import { AdminLoginForm, LockBar } from "@/components/AdminGate";
 import { Receipt } from "@/components/Receipt";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -12,59 +10,44 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  getOverrides,
-  saveOverrides,
-  SHOP_LOGO,
-  useBranding,
-  type ShopOverrides,
-} from "@/lib/branding";
 import { db, getSetting, LOCAL_TABLES, setSetting, type Sale } from "@/lib/db";
+import { applyFontScale, applyFonts, EN_FONTS, FONT_SIZES, UR_FONTS } from "@/lib/fonts";
 import { download, ymd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { getLicense, isExpired } from "@/lib/license";
+import { fileToLogoDataUrl } from "@/lib/image";
+import { getLicense } from "@/lib/license";
 import { useShopLockConfigured, useShopUnlocked } from "@/lib/shop-auth";
-import { useEditable } from "@/lib/use-license";
+import { useReadOnly } from "@/lib/use-lic";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   Download,
-  Image as ImageIcon,
+  EyeOff,
+  ImagePlus,
   LockKeyhole,
-  Minus,
-  Plus,
   Printer,
   RefreshCw,
   ShieldAlert,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
-/** UI size presets — scale the whole app (text, buttons, spacing) */
-const SIZES: [string, number][] = [
-  ["xs", 80],
-  ["sm", 90],
-  ["md", 100],
-  ["lg", 110],
-];
+// fixed timestamp for the test receipt (rendered on every Settings mount)
+const TEST_TS = Date.now();
 
 export default function Settings() {
   const { t, lang, setLang } = useT();
   const fileRef = useRef<HTMLInputElement>(null);
+  const appLogoRef = useRef<HTMLInputElement>(null);
+  const receiptLogoRef = useRef<HTMLInputElement>(null);
   const lic = useLiveQuery(() => getLicense(), undefined);
-  const editable = useEditable();
-  const expired = isExpired(lic);
-  const branding = useBranding();
+  const branding = lic?.branding ?? {};
   const [rLang, setRLang] = useState<string>("en");
   useLiveQuery(
     async () => setRLang(((await getSetting("receiptLang")) ?? "en") as string),
     [],
   );
-
-  // test-receipt timestamp — set on the client (Date.now() must not run
-  // during the prerender pass)
-  const [now, setNow] = useState(0);
-  useEffect(() => setNow(Date.now()), []);
 
   const lastBackup = useLiveQuery(
     async () => (await getSetting("lastBackupAt")) as number | undefined,
@@ -75,30 +58,64 @@ export default function Settings() {
   const lockConfigured = useShopLockConfigured();
   const unlocked = useShopUnlocked();
 
-  // UI size (applies to the whole app, persisted locally)
-  const [scale, setScale] = useState(100);
+  // read-only while the subscription is in grace / locked
+  const ro = useReadOnly();
+
+  // font size — stored in px (14/16/18/22/24); legacy % values are converted
+  const [sizePx, setSizePx] = useState(16);
   useLiveQuery(async () => {
     const s = await getSetting("fontScale");
-    if (typeof s === "number") setScale(s);
+    if (typeof s === "number" && s > 0) setSizePx(s > 30 ? (s / 100) * 16 : s);
   }, []);
-  function applyScale(v: number) {
-    const c = Math.min(140, Math.max(80, Math.round(v)));
-    setScale(c);
-    setSetting("fontScale", c);
-    document.documentElement.style.fontSize = `${c}%`;
-    window.dispatchEvent(new CustomEvent("fontscale", { detail: c }));
+  function applySize(px: number) {
+    setSizePx(px);
+    setSetting("fontScale", px);
+    applyFontScale(px);
+    window.dispatchEvent(new CustomEvent("fontscale", { detail: px }));
   }
 
-  // Shop Details — local overrides on top of the license branding
-  const [od, setOd] = useState<ShopOverrides | null>(null);
-  useEffect(() => {
-    getOverrides().then((o) => setOd({ address: "", phone: "", ...o }));
+  // font pair
+  const [fontEn, setFontEn] = useState("inter");
+  const [fontUr, setFontUr] = useState("nastaliq");
+  useLiveQuery(async () => {
+    const en = await getSetting("fontEn");
+    if (typeof en === "string" && EN_FONTS[en]) setFontEn(en);
+    const ur = await getSetting("fontUr");
+    if (typeof ur === "string" && UR_FONTS[ur]) setFontUr(ur);
   }, []);
-  const set = (k: keyof ShopOverrides, v: string) =>
-    setOd((o) => (o ? { ...o, [k]: v } : o));
-  async function saveShop() {
-    if (!od) return;
-    await saveOverrides(od);
+  function pickFont(kind: "en" | "ur", key: string) {
+    if (kind === "en") setFontEn(key);
+    else setFontUr(key);
+    setSetting(kind === "en" ? "fontEn" : "fontUr", key);
+    applyFonts(kind === "en" ? key : fontEn, kind === "ur" ? key : fontUr);
+    window.dispatchEvent(new Event("fontchange"));
+  }
+
+  // logos (local overrides of the owner's branding)
+  const appLogo = useLiveQuery(async () => {
+    const s = await getSetting("appLogo");
+    return typeof s === "string" ? s : "";
+  }, []);
+  const receiptLogo = useLiveQuery(async () => {
+    const s = await getSetting("receiptLogo");
+    return typeof s === "string" ? s : "";
+  }, []);
+  async function uploadLogo(kind: "appLogo" | "receiptLogo", file: File) {
+    try {
+      const data = await fileToLogoDataUrl(
+        file,
+        kind === "appLogo" ? 256 : 384,
+      );
+      await setSetting(kind, data);
+      toast.success(t("saved"));
+    } catch (e: any) {
+      toast.error(
+        e?.message === "NOT_IMAGE" ? t("imagesOnly") : t("invalidImage"),
+      );
+    }
+  }
+  async function removeLogo(kind: "appLogo" | "receiptLogo") {
+    await setSetting(kind, "");
     toast.success(t("saved"));
   }
 
@@ -132,7 +149,7 @@ export default function Settings() {
     location.reload();
   }
   const testSale: Sale = {
-    ts: now,
+    ts: TEST_TS,
     receiptNo: "R-TEST",
     customerName: "Test Customer",
     customerPhone: "0300 1234567",
@@ -159,6 +176,10 @@ export default function Settings() {
     receiptLang: (rLang as any) ?? "en",
   };
   const print = () => window.print(); // test receipt uses the same @media print rules
+  // the test receipt honours the shop's own uploaded receipt logo
+  const receiptBranding = receiptLogo
+    ? { ...branding, logoUrl: receiptLogo }
+    : branding;
 
   if (lockConfigured === null)
     return (
@@ -182,6 +203,12 @@ export default function Settings() {
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
+      {ro && (
+        <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 md:col-span-2">
+          <EyeOff className="mt-0.5 size-3.5 shrink-0" />
+          {t("readOnlyMode")}
+        </div>
+      )}
       {lockConfigured === false && (
         <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 md:col-span-2">
           <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
@@ -225,190 +252,184 @@ export default function Settings() {
               <SelectItem value="both">{t("both")}</SelectItem>
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">
-            {t("receiptLangNote")}
-          </p>
         </CardContent>
       </Card>
 
       <Card>
         <CardContent className="space-y-3 p-4">
-          <h2 className="text-sm font-semibold">{t("uiSize")}</h2>
-          <p className="text-xs text-muted-foreground">{t("uiSizeHint")}</p>
+          <h2 className="text-sm font-semibold">{t("fontSize")}</h2>
+          <p className="text-xs text-muted-foreground">{t("fontSizeHint")}</p>
           <div className="flex flex-wrap gap-2">
-            {SIZES.map(([k, v]) => (
+            {Object.entries(FONT_SIZES).map(([k, px]) => (
               <Button
                 key={k}
-                variant={scale === v ? "default" : "outline"}
-                onClick={() => applyScale(v)}
+                size="sm"
+                variant={Math.abs(sizePx - px) < 0.5 ? "default" : "outline"}
+                onClick={() => applySize(px)}
               >
-                {t(k)}
+                <span className="uppercase">{k}</span>
+                <span className="num ml-1 text-[11px] opacity-70">{px}</span>
               </Button>
             ))}
           </div>
-          <div className="flex items-center gap-2 pt-1">
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={scale <= 80}
-              onClick={() => applyScale(scale - 5)}
-            >
-              <Minus className="size-4" />
-            </Button>
-            <span className="num w-14 text-center text-sm font-semibold">
-              {scale}%
-            </span>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={scale >= 140}
-              onClick={() => applyScale(scale + 5)}
-            >
-              <Plus className="size-4" />
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {t("fineTune")}
-            </span>
-          </div>
           <p
             className="text-sm text-muted-foreground"
-            style={{ fontSize: `${scale}%` }}
+            style={{ fontSize: `${sizePx}px` }}
           >
             {t("appName")} — 1234567890
           </p>
         </CardContent>
       </Card>
 
-      {/* Shop Details — tax, currency, phone, address and receipt footers
-          live HERE now (editable by the shop, not in the owner's admin) */}
-      <Card className="md:col-span-2">
+      <Card>
         <CardContent className="space-y-3 p-4">
+          <h2 className="text-sm font-semibold">{t("fontsTitle")}</h2>
           <div>
-            <h2 className="text-sm font-semibold">{t("shopDetails")}</h2>
-            <p className="text-xs text-muted-foreground">
-              {t("shopDetailsHint")} {t("licenseDefaults")}
-            </p>
+            <p className="mb-1 text-xs text-muted-foreground">{t("appFont")}</p>
+            <Select value={fontEn} onValueChange={(v) => v && pickFont("en", v)}>
+              <SelectTrigger className="w-52">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(EN_FONTS).map(([k, f]) => (
+                  <SelectItem key={k} value={k}>
+                    {f.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          {!editable && (
-            <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-900/70 dark:bg-red-950/20 dark:text-red-400">
-              <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-              {t("subExpired")}
-            </div>
-          )}
-          {od && (
-            <fieldset
-              disabled={!editable}
-              className="m-0 grid gap-3 border-0 p-0 sm:grid-cols-2 lg:grid-cols-3"
+          <div>
+            <p className="mb-1 text-xs text-muted-foreground">{t("urduFont")}</p>
+            <Select value={fontUr} onValueChange={(v) => v && pickFont("ur", v)}>
+              <SelectTrigger className="w-52">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(UR_FONTS).map(([k, f]) => (
+                  <SelectItem key={k} value={k}>
+                    {f.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {t("appName")} · <span className="urdu">کلاتھنگ پوز</span>
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="space-y-4 p-4">
+          <div>
+            <h2 className="text-sm font-semibold">{t("logosTitle")}</h2>
+            <p className="text-xs text-muted-foreground">{t("logosHint")}</p>
+          </div>
+          {(
+            [
+              {
+                key: "appLogo" as const,
+                title: t("appLogo"),
+                hint: t("logoHintApp"),
+                ref: appLogoRef,
+                current: appLogo,
+                fallback: (
+                  <div className="grid size-16 place-items-center rounded-md border border-dashed text-muted-foreground">
+                    <ImagePlus className="size-5" />
+                  </div>
+                ),
+              },
+              {
+                key: "receiptLogo" as const,
+                title: t("receiptLogo"),
+                hint: t("logoHintReceipt"),
+                ref: receiptLogoRef,
+                current: receiptLogo,
+                fallback: branding.logoUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={String(branding.logoUrl)}
+                    alt="owner logo"
+                    className="grid h-16 place-items-center rounded-md border border-dashed object-contain p-1"
+                  />
+                ) : (
+                  <div className="grid size-16 place-items-center rounded-md border border-dashed text-muted-foreground">
+                    <ImagePlus className="size-5" />
+                  </div>
+                ),
+              },
+            ] as const
+          ).map((L) => (
+            <div
+              key={L.key}
+              className="flex flex-wrap items-center gap-3 border-t pt-3 first:border-t-0 first:pt-0"
             >
-              <div>
-                <Label>{t("shopName")}</Label>
-                <Input
-                  value={od.shopName ?? ""}
-                  placeholder={String(lic?.branding?.shopName ?? "")}
-                  onChange={(e) => set("shopName", e.target.value)}
+              {L.current ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={L.current}
+                  alt={L.title}
+                  className="h-16 max-w-[120px] rounded-md border object-contain p-1"
                 />
+              ) : (
+                L.fallback
+              )}
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-sm font-medium">{L.title}</p>
+                <p className="text-xs text-muted-foreground">{L.hint}</p>
+                <div className="flex gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={ro}
+                    onClick={() => L.ref.current?.click()}
+                  >
+                    <Upload className="mr-1.5 size-3.5" />
+                    {t("chooseImage")}
+                  </Button>
+                  {L.current && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600 hover:text-red-700"
+                      disabled={ro}
+                      onClick={() => removeLogo(L.key)}
+                    >
+                      <Trash2 className="mr-1.5 size-3.5" />
+                      {t("remove")}
+                    </Button>
+                  )}
+                  <input
+                    ref={L.ref}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) uploadLogo(L.key, f);
+                    }}
+                  />
+                </div>
               </div>
-              <div>
-                <Label>{t("shopNameUr")}</Label>
-                <Input
-                  className="urdu"
-                  value={od.shopNameUr ?? ""}
-                  placeholder={String(lic?.branding?.shopNameUr ?? "")}
-                  onChange={(e) => set("shopNameUr", e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>{t("phone")}</Label>
-                <Input
-                  className="num"
-                  inputMode="tel"
-                  value={od.phone ?? ""}
-                  placeholder={String(lic?.branding?.phone ?? "")}
-                  onChange={(e) => set("phone", e.target.value)}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <Label>{t("address")}</Label>
-                <Input
-                  value={od.address ?? ""}
-                  placeholder={String(lic?.branding?.address ?? "")}
-                  onChange={(e) => set("address", e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>{t("currency")}</Label>
-                <Input
-                  className="num"
-                  value={od.currency ?? ""}
-                  placeholder={String(lic?.branding?.currency ?? "Rs")}
-                  onChange={(e) => set("currency", e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>{t("taxName")}</Label>
-                <Input
-                  value={od.taxName ?? ""}
-                  placeholder={String(lic?.branding?.taxName ?? "Tax")}
-                  onChange={(e) => set("taxName", e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>{t("taxRate")}</Label>
-                <Input
-                  className="num"
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={od.taxRate ?? ""}
-                  placeholder={String(lic?.branding?.taxRate ?? 0)}
-                  onChange={(e) =>
-                    setOd((o) =>
-                      o
-                        ? {
-                            ...o,
-                            taxRate:
-                              e.target.value === ""
-                                ? undefined
-                                : Number(e.target.value),
-                          }
-                        : o,
-                    )
-                  }
-                />
-              </div>
-              <div>
-                <Label>{t("footerEn")}</Label>
-                <Input
-                  value={od.footerEn ?? ""}
-                  placeholder={String(lic?.branding?.footerEn ?? "")}
-                  onChange={(e) => set("footerEn", e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>{t("footerUr")}</Label>
-                <Input
-                  className="urdu"
-                  value={od.footerUr ?? ""}
-                  placeholder={String(lic?.branding?.footerUr ?? "")}
-                  onChange={(e) => set("footerUr", e.target.value)}
-                />
-              </div>
-            </fieldset>
-          )}
-          <div className="flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            <ImageIcon className="mt-0.5 size-3.5 shrink-0" />
-            <p>
-              {t("logoNote")}{" "}
-              <span className="num font-medium text-foreground">
-                public{SHOP_LOGO}
-              </span>
-            </p>
-          </div>
-          <div className="flex justify-end">
-            <Button disabled={!editable} onClick={saveShop}>
-              {t("save")}
-            </Button>
-          </div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="space-y-2 p-4">
+          <h2 className="text-sm font-semibold">{t("branding")}</h2>
+          <p className="text-sm">{String(branding.shopName ?? "—")}</p>
+          <p className="urdu text-sm">{String(branding.shopNameUr ?? "")}</p>
+          <p className="text-xs text-muted-foreground">
+            {String(branding.address ?? "")} · {String(branding.phone ?? "")}
+          </p>
+          <p className="num text-xs text-muted-foreground">
+            {String(branding.currency ?? "Rs")} · {t("tax")}{" "}
+            {String(branding.taxRate ?? 0)}%
+          </p>
         </CardContent>
       </Card>
 
@@ -419,21 +440,10 @@ export default function Settings() {
             {t("shopId")}: {lic?.cid || "—"}
           </p>
           <p className="num text-sm">
-            {t("expiry")}:{" "}
-            <span
-              className={expired ? "font-semibold text-red-600" : undefined}
-            >
-              {lic?.exp || "—"}
-            </span>{" "}
-            · {t("plan")}: {lic?.plan || "—"}
+            {t("expiry")}: {lic?.exp || "—"} · {t("plan")}: {lic?.plan || "—"}
           </p>
           <p className="text-sm">
-            {t("status")}:{" "}
-            {expired ? (
-              <span className="font-semibold text-red-600">{t("expired")}</span>
-            ) : (
-              lic?.status || "—"
-            )}
+            {t("status")}: {lic?.status || "—"}
           </p>
           <a
             href="/activation"
@@ -456,7 +466,12 @@ export default function Settings() {
               <Download className="mr-1.5 size-4" />
               {t("backupNow")}
             </Button>
-            <Button variant="outline" onClick={() => fileRef.current?.click()}>
+            <Button
+              variant="outline"
+              disabled={ro}
+              title={ro ? t("readOnlyMode") : undefined}
+              onClick={() => fileRef.current?.click()}
+            >
               <Upload className="mr-1.5 size-4" />
               {t("restore")}
             </Button>
@@ -465,9 +480,16 @@ export default function Settings() {
               type="file"
               accept="application/json"
               className="hidden"
-              onChange={(e) =>
-                e.target.files?.[0] && importBackup(e.target.files[0])
-              }
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                if (ro) {
+                  toast.error(t("readOnlyMode"));
+                  return;
+                }
+                importBackup(f);
+              }}
             />
             <Button variant="outline" onClick={print}>
               <Printer className="mr-1.5 size-4" />
@@ -476,7 +498,7 @@ export default function Settings() {
           </div>
           <div className="receipt-holder">
             <div id="receipt-print">
-              {now > 0 && <Receipt sale={testSale} branding={branding} />}
+              <Receipt sale={testSale} branding={receiptBranding} />
             </div>
           </div>
         </CardContent>

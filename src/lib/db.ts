@@ -54,6 +54,8 @@ export interface Sale {
   customerAddress?: string;
   /** human-friendly receipt number, e.g. R-0042 */
   receiptNo?: string;
+  /** set when a paid sale is returned — drives the RETURNED receipt stamp */
+  returnedAt?: number;
   items: SaleItem[];
   subtotal: number;
   discount: number;

@@ -142,10 +142,11 @@ export async function evaluateLicense(): Promise<{
 }
 
 export const canSell = (s: LicState) => s === "active" || s === "warning";
+// Expired shops keep READ access: "grace" is the first days after expiry,
+// "locked" is any time later — the app stays open in read-only mode so the
+// shop can always see its history and export a backup. Only "none"
+// (never activated) and "tampered" (clock/license edited) lock the app.
 export const canBrowse = (s: LicState) =>
-  ["active", "warning", "grace"].includes(s);
-/** true when the license expiry date has already passed (read-only applies) */
-export const isExpired = (lic: LicensePayload | null | undefined) =>
-  !!lic && Date.now() > new Date(lic.exp + "T23:59:59").getTime();
+  ["active", "warning", "grace", "locked"].includes(s);
 export const clockIsSane = (serverTime: number) =>
   Math.abs(Date.now() - serverTime) < 48 * 3_600_000;

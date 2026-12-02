@@ -1,5 +1,7 @@
 "use client";
+import { AdminGateDialog } from "@/components/AdminGate";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -11,17 +13,14 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  shareReceiptOnWhatsApp,
-  useBranding,
-  useFeature,
-} from "@/lib/branding";
 import { db, type Customer, type Sale } from "@/lib/db";
 import { money } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { useEditable } from "@/lib/use-license";
+import { getLicense } from "@/lib/license";
+import { useShopUnlocked } from "@/lib/shop-auth";
+import { useReadOnly } from "@/lib/use-lic";
 import { useLiveQuery } from "dexie-react-hooks";
-import { MessageCircle, Printer, ShieldAlert, UserPlus } from "lucide-react";
+import { Printer, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -29,14 +28,26 @@ export default function Customers() {
   const { t } = useT();
   const [form, setForm] = useState<any>(null);
   const [hist, setHist] = useState<Customer | null>(null);
-  const editable = useEditable();
+  // the customer whose credit is about to be cleared (admin auth pending)
+  const [clearAsk, setClearAsk] = useState<Customer | null>(null);
+  const adminUnlocked = useShopUnlocked();
 
-  const branding = useBranding();
+  const lic = useLiveQuery(() => getLicense(), undefined);
+  const branding = lic?.branding ?? {};
   const cur = String(branding.currency ?? "Rs");
-  const whatsappOn = useFeature("whatsappReceipt");
   const { print, holder } = useReceiptPrinter(branding);
 
   const list = useLiveQuery(() => db.customers.orderBy("name").toArray(), []);
+
+  // subscription read-only mode: block add/edit/clear-balance
+  const ro = useReadOnly();
+  const guarded = (fn: () => any) => () => {
+    if (ro) {
+      toast.error(t("readOnlyMode"));
+      return;
+    }
+    fn();
+  };
 
   // per-customer bills + spend (matches by customerId OR phone snapshot)
   const stats = useLiveQuery(async () => {
@@ -60,20 +71,22 @@ export default function Customers() {
     return m;
   }, [list]);
 
-  const histSales = useLiveQuery(async () => {
-    if (!hist) return [];
-    const all = await db.sales.toArray();
-    return all
-      .filter(
-        (s) =>
-          s.customerId === hist.id ||
-          (s.customerPhone && s.customerPhone === hist.phone),
-      )
-      .sort((a, b) => b.ts - a.ts) as Sale[];
-  }, [hist]);
+  const histSales = useLiveQuery(
+    async () => {
+      if (!hist) return [];
+      const all = await db.sales.toArray();
+      return all
+        .filter(
+          (s) =>
+            s.customerId === hist.id ||
+            (s.customerPhone && s.customerPhone === hist.phone),
+        )
+        .sort((a, b) => b.ts - a.ts) as Sale[];
+    },
+    [hist],
+  );
 
   async function save() {
-    if (!editable) return toast.error(t("subExpired"));
     const f = form;
     try {
       if (f.id)
@@ -97,27 +110,24 @@ export default function Customers() {
     }
   }
   async function adjust(c: Customer, d: number) {
-    if (!editable) return toast.error(t("subExpired"));
     await db.customers.update(c.id!, { balance: Math.max(0, c.balance + d) });
+  }
+  // Clear (khata credit) needs the owner's admin login — unless the owner
+  // is already unlocked in this session
+  async function clearCredit(c: Customer) {
+    await adjust(c, -c.balance);
+    setClearAsk(null);
+    toast.success(t("saved"));
   }
 
   return (
     <div className="space-y-3">
       <div className="flex justify-end">
-        <Button
-          disabled={!editable}
-          onClick={() => setForm({ phone: "", name: "", address: "" })}
-        >
+        <Button onClick={guarded(() => setForm({ phone: "", name: "", address: "" }))}>
           <UserPlus className="mr-1.5 size-4" />
           {t("add")}
         </Button>
       </div>
-      {!editable && (
-        <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-900/70 dark:bg-red-950/20 dark:text-red-400">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
-          {t("subExpired")}
-        </div>
-      )}
       {(list ?? []).map((c) => {
         const st = stats?.get(c.id!);
         return (
@@ -127,8 +137,8 @@ export default function Customers() {
                 <p className="font-medium">{c.name}</p>
                 <p className="num text-xs text-muted-foreground">{c.phone}</p>
                 <p className="num mt-0.5 text-xs text-muted-foreground">
-                  {st?.bills ?? 0} {t("salesLabel")} · {t("totalSpent")}{" "}
-                  {money(st?.spent ?? 0, cur)}
+                  {st?.bills ?? 0} {t("salesLabel")} ·{" "}
+                  {t("totalSpent")} {money(st?.spent ?? 0, cur)}
                 </p>
               </div>
               <span
@@ -140,10 +150,11 @@ export default function Customers() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!editable}
-                  onClick={() => adjust(c, -c.balance)}
+                  onClick={guarded(() =>
+                    adminUnlocked ? clearCredit(c) : setClearAsk(c),
+                  )}
                 >
-                  Clear
+                  {t("clear")}
                 </Button>
               )}
               <Button size="sm" variant="ghost" onClick={() => setHist(c)}>
@@ -152,8 +163,7 @@ export default function Customers() {
               <Button
                 size="icon"
                 variant="ghost"
-                disabled={!editable}
-                onClick={() => setForm({ ...c })}
+                onClick={guarded(() => setForm({ ...c }))}
               >
                 …
               </Button>
@@ -220,24 +230,26 @@ export default function Customers() {
                     #{s.receiptNo ?? s.id} ·{" "}
                     {new Date(s.ts).toLocaleString("en-GB")}
                   </span>
-                  <span className="text-xs text-muted-foreground">
-                    {s.status}
+                  <span
+                    className={`text-xs font-semibold ${
+                      s.status === "refunded"
+                        ? "text-red-600"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {s.status === "refunded"
+                      ? t("returned")
+                      : s.status === "held"
+                        ? t("statusHeld")
+                        : t("statusPaid")}
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
-                  <span className="num font-medium">{money(s.total, cur)}</span>
-                  {whatsappOn && (
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-7"
-                      title={t("whatsapp")}
-                      onClick={() =>
-                        shareReceiptOnWhatsApp(s, branding, hist?.phone)
-                      }
-                    >
-                      <MessageCircle className="size-3.5" />
-                    </Button>
+                  <span className="num font-medium">
+                    {money(s.total, cur)}
+                  </span>
+                  {s.status === "paid" && (
+                    <ReturnSaleButton saleId={s.id!} />
                   )}
                   <Button
                     size="icon"
@@ -260,6 +272,14 @@ export default function Customers() {
         </DialogContent>
       </Dialog>
       {holder}
+      {/* admin gate for clearing a customer's khata credit */}
+      <AdminGateDialog
+        open={!!clearAsk}
+        onOpenChange={(o) => !o && setClearAsk(null)}
+        onSuccess={() => clearAsk && clearCredit(clearAsk)}
+        title={t("clearCredit")}
+        description={t("clearCreditNeeded")}
+      />
     </div>
   );
 }
