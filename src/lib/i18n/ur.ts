@@ -77,8 +77,11 @@ export const ur: Record<string, string> = {
   clockIssue:
     "آپ کے ڈیوائس کی تاریخ/وقت غلط لگ رہی ہے — درست کر کے دوبارہ کوشش کریں",
   revenue: "آمدنی",
+  dailyRevenue: "روزانہ آمدنی",
   profit: "منافع",
+  dailyProfit: "روزانہ منافع",
   transactions: "لین دین",
+  totalProducts: "کل مصنوعات",
   avgBasket: "اوسط بل",
   lowStock: "اسٹاک کم",
   recentSales: "حالیہ فروخت",

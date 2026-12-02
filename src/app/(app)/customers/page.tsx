@@ -1,6 +1,7 @@
 "use client";
 import { AdminGateDialog } from "@/components/AdminGate";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -38,7 +39,15 @@ export default function Customers() {
   const lic = useLiveQuery(() => getLicense(), undefined);
   const branding = lic?.branding ?? {};
   const cur = String(branding.currency ?? "Rs");
-  const { print, holder } = useReceiptPrinter(branding);
+  // const { print, holder } = useReceiptPrinter(branding);
+  const {
+    openPreview,
+    closePreview,
+    confirmPrint,
+    previewSale,
+    holder,
+    branding: receiptBranding,
+  } = useReceiptPrinter(branding);
 
   const list = useLiveQuery(() => db.customers.orderBy("name").toArray(), []);
 
@@ -288,7 +297,7 @@ export default function Customers() {
                     variant="ghost"
                     className="size-7"
                     title={t("print")}
-                    onClick={() => print(s)}
+                    onClick={() => openPreview(s)}
                   >
                     <Printer className="size-3.5" />
                   </Button>
@@ -303,6 +312,12 @@ export default function Customers() {
           </div>
         </DialogContent>
       </Dialog>
+      <ReceiptPreviewModal
+        sale={previewSale}
+        branding={receiptBranding}
+        onClose={closePreview}
+        onConfirmPrint={confirmPrint}
+      />
       {holder}
       {/* admin gate for clearing a customer's khata credit */}
       <AdminGateDialog

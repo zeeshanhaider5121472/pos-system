@@ -8,6 +8,7 @@ import {
   TrendChart,
 } from "@/components/Charts";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -77,7 +78,15 @@ export default function Reports() {
   const branding = useBranding();
   const cur = String(branding.currency ?? "Rs");
   const whatsappOn = useFeature("whatsappReceipt");
-  const { print, holder } = useReceiptPrinter(branding);
+  // const { print, holder } = useReceiptPrinter(branding);
+  const {
+    openPreview,
+    closePreview,
+    confirmPrint,
+    previewSale,
+    holder,
+    branding: receiptBranding,
+  } = useReceiptPrinter(branding);
 
   const data = useLiveQuery(async () => {
     if (!range) return null;
@@ -884,7 +893,7 @@ export default function Reports() {
                           variant="ghost"
                           className="size-7"
                           title={t("print")}
-                          onClick={() => print(s)}
+                          onClick={() => openPreview(s)}
                         >
                           <Printer className="size-3.5" />
                         </Button>
@@ -973,6 +982,12 @@ export default function Reports() {
         </>
       )}
 
+      <ReceiptPreviewModal
+        sale={previewSale}
+        branding={receiptBranding}
+        onClose={closePreview}
+        onConfirmPrint={confirmPrint}
+      />
       {holder}
     </div>
   );

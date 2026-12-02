@@ -80,6 +80,7 @@ export const en: Record<string, string> = {
   profit: "Profit",
   dailyProfit: "Daily Profit",
   transactions: "Transactions",
+  totalProducts: "Total Products",
   avgBasket: "Average Bill",
   lowStock: "Low Stock",
   recentSales: "Recent Sales",
