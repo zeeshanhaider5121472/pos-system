@@ -24,6 +24,11 @@
 .DS_Store
 *.pem
 
+# electron desktop build output
+/dist
+# per-shop runtime config created next to the exe / by desktop:dev
+/pos-config.json
+
 # debug
 npm-debug.log*
 yarn-debug.log*
