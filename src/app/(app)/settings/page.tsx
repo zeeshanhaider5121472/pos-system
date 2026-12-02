@@ -1,6 +1,7 @@
 "use client";
 import { AdminLoginForm, LockBar } from "@/components/AdminGate";
 import { Receipt } from "@/components/Receipt";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -11,7 +12,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { db, getSetting, LOCAL_TABLES, setSetting, type Sale } from "@/lib/db";
-import { applyFontScale, applyFonts, EN_FONTS, FONT_SIZES, UR_FONTS } from "@/lib/fonts";
+import {
+  applyFonts,
+  applyFontScale,
+  EN_FONTS,
+  FONT_SIZES,
+  UR_FONTS,
+} from "@/lib/fonts";
 import { download, ymd } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { fileToLogoDataUrl } from "@/lib/image";
@@ -43,6 +50,7 @@ export default function Settings() {
   const receiptLogoRef = useRef<HTMLInputElement>(null);
   const lic = useLiveQuery(() => getLicense(), undefined);
   const branding = lic?.branding ?? {};
+  const [showTestPreview, setShowTestPreview] = useState(false);
   const [rLang, setRLang] = useState<string>("en");
   useLiveQuery(
     async () => setRLang(((await getSetting("receiptLang")) ?? "en") as string),
@@ -177,6 +185,7 @@ export default function Settings() {
   };
   const print = () => window.print(); // test receipt uses the same @media print rules
   // the test receipt honours the shop's own uploaded receipt logo
+
   const receiptBranding = receiptLogo
     ? { ...branding, logoUrl: receiptLogo }
     : branding;
@@ -286,7 +295,10 @@ export default function Settings() {
           <h2 className="text-sm font-semibold">{t("fontsTitle")}</h2>
           <div>
             <p className="mb-1 text-xs text-muted-foreground">{t("appFont")}</p>
-            <Select value={fontEn} onValueChange={(v) => v && pickFont("en", v)}>
+            <Select
+              value={fontEn}
+              onValueChange={(v) => v && pickFont("en", v)}
+            >
               <SelectTrigger className="w-52">
                 <SelectValue />
               </SelectTrigger>
@@ -300,8 +312,13 @@ export default function Settings() {
             </Select>
           </div>
           <div>
-            <p className="mb-1 text-xs text-muted-foreground">{t("urduFont")}</p>
-            <Select value={fontUr} onValueChange={(v) => v && pickFont("ur", v)}>
+            <p className="mb-1 text-xs text-muted-foreground">
+              {t("urduFont")}
+            </p>
+            <Select
+              value={fontUr}
+              onValueChange={(v) => v && pickFont("ur", v)}
+            >
               <SelectTrigger className="w-52">
                 <SelectValue />
               </SelectTrigger>
@@ -491,14 +508,22 @@ export default function Settings() {
                 importBackup(f);
               }}
             />
-            <Button variant="outline" onClick={print}>
+            <Button variant="outline" onClick={() => setShowTestPreview(true)}>
               <Printer className="mr-1.5 size-4" />
               {t("testReceipt")}
             </Button>
           </div>
+          <ReceiptPreviewModal
+            sale={showTestPreview ? testSale : null}
+            branding={receiptBranding}
+            onClose={() => setShowTestPreview(false)}
+            onConfirmPrint={print}
+          />
           <div className="receipt-holder">
             <div id="receipt-print">
-              <Receipt sale={testSale} branding={receiptBranding} />
+              {showTestPreview && (
+                <Receipt sale={testSale} branding={receiptBranding} />
+              )}
             </div>
           </div>
         </CardContent>

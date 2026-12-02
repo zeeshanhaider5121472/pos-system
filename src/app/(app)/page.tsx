@@ -1,5 +1,6 @@
 "use client";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -24,7 +25,14 @@ export default function Dashboard() {
   const lic = useLiveQuery(() => getLicense(), undefined);
   const branding = lic?.branding ?? {};
   const cur = String(branding.currency ?? "Rs");
-  const { print, holder } = useReceiptPrinter(branding);
+  const {
+    openPreview,
+    closePreview,
+    confirmPrint,
+    previewSale,
+    holder,
+    branding: receiptBranding,
+  } = useReceiptPrinter(branding);
 
   const agg = useLiveQuery(async () => {
     const sales = await db.sales
@@ -216,7 +224,7 @@ export default function Dashboard() {
                   variant="ghost"
                   className="size-8 shrink-0"
                   title={t("print")}
-                  onClick={() => print(s)}
+                  onClick={() => openPreview(s)}
                 >
                   <Printer className="size-4" />
                 </Button>
@@ -225,6 +233,12 @@ export default function Dashboard() {
           </div>
         </CardContent>
       </Card>
+      <ReceiptPreviewModal
+        sale={previewSale}
+        branding={receiptBranding}
+        onClose={closePreview}
+        onConfirmPrint={confirmPrint}
+      />
       {holder}
     </div>
   );

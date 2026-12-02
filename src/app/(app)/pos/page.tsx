@@ -1,6 +1,7 @@
 "use client";
-import { Receipt } from "@/components/Receipt";
 import { useReceiptPrinter } from "@/components/PrintReceipt";
+import { Receipt } from "@/components/Receipt";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 import { ReturnSaleButton } from "@/components/ReturnSaleButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { db, getSetting, type Customer, type Payment, type Sale } from "@/lib/db";
+import {
+  db,
+  getSetting,
+  type Customer,
+  type Payment,
+  type Sale,
+} from "@/lib/db";
 import { money } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { canSell, evaluateLicense, getLicense } from "@/lib/license";
@@ -75,8 +82,18 @@ export default function POS() {
   const branding = lic?.branding ?? {};
   // receiptBranding = license branding + the shop's own uploaded receipt
   // logo (Settings → Logos) — used for the on-screen preview AND printing
-  const { print, holder, branding: receiptBranding } =
-    useReceiptPrinter(branding);
+  // const { print, holder, branding: receiptBranding } =
+  //   useReceiptPrinter(branding);
+
+  const {
+    openPreview,
+    closePreview,
+    confirmPrint,
+    previewSale,
+    holder,
+    branding: receiptBranding,
+  } = useReceiptPrinter(branding);
+
   const taxRate = Number(branding.taxRate) || 0;
   const cur = String(branding.currency ?? "Rs");
 
@@ -196,8 +213,7 @@ export default function POS() {
     if (!name && !phone) return {};
     try {
       let ex: Customer | undefined;
-      if (phone)
-        ex = await db.customers.where("phone").equals(phone).first();
+      if (phone) ex = await db.customers.where("phone").equals(phone).first();
       else
         ex = await db.customers
           .filter((c) => c.name.toLowerCase() === name.toLowerCase())
@@ -357,7 +373,9 @@ export default function POS() {
               onClick={() => add(v)}
             >
               <CardContent className="p-3">
-                <p className="truncate text-[0.8125rem] font-medium">{v.name}</p>
+                <p className="truncate text-[0.8125rem] font-medium">
+                  {v.name}
+                </p>
                 <p className="text-xs text-muted-foreground">
                   {v.size} · {v.color}
                 </p>
@@ -395,7 +413,9 @@ export default function POS() {
               className="flex items-center gap-1.5 rounded-md border p-2"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[0.8125rem] font-medium">{l.name}</p>
+                <p className="truncate text-[0.8125rem] font-medium">
+                  {l.name}
+                </p>
                 <p className="num text-xs text-muted-foreground">
                   {l.size}/{l.color} · {l.unitPrice}
                 </p>
@@ -649,13 +669,27 @@ export default function POS() {
             <Button variant="outline" onClick={() => setLastSale(null)}>
               {t("newSale")}
             </Button>
-            <Button
+            {/* <Button
               disabled={!lastSale}
               onClick={() => lastSale && print(lastSale)}
             >
               <Printer className="mr-1.5 size-4" />
               {t("print")}
+            </Button> */}
+            <Button
+              disabled={!lastSale}
+              onClick={() => lastSale && openPreview(lastSale)}
+            >
+              <Printer className="mr-1.5 size-4" />
+              {t("print")}
             </Button>
+            <ReceiptPreviewModal
+              sale={previewSale}
+              branding={receiptBranding}
+              onClose={closePreview}
+              onConfirmPrint={confirmPrint}
+            />
+            {holder}
           </DialogFooter>
         </DialogContent>
       </Dialog>
